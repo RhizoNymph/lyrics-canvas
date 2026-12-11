@@ -61,9 +61,12 @@ stt:
     repository: localhost:32000/lyrics-canvas-stt
     tag: dev
     pullPolicy: IfNotPresent
-  device: cuda
-  gpus: 1
-  runtimeClassName: nvidia
+  # CPU so node1's GPU stays free for the model gateway's pipeline ranks.
+  device: cpu
+  gpus: 0
+  extraEnv:
+    - name: STT_CPU_THREADS
+      value: "6"
   nodeSelector:
     kubernetes.io/hostname: node1
   modelCache:
