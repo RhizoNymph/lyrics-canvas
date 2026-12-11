@@ -15,7 +15,7 @@ takes backend); clients never talk to it.
   downloaded once into a persistent cache, offline start afterwards.
 - Its own image (`stt/Dockerfile`, CUDA 12 + cuDNN 9 runtime base) and chart
   component (`stt.*`, `templates/stt/`), the backend's `STT_URL`, and the
-  homelab deployment on node1's RTX 3090.
+  homelab deployment on node1's CPU.
 
 ## Non-scope
 
@@ -144,14 +144,18 @@ backend pod --STT_URL=http://<fullname>-stt:<port>--> Service <fullname>-stt (Cl
 ### Homelab
 
 `deploy/helm/environments/homelab.yaml` enables STT on node1 (`nodeSelector
-kubernetes.io/hostname: node1`) with one `nvidia.com/gpu` (the RTX 3090) and
-`runtimeClassName: nvidia`: node1's containerd default runtime is `runc`, and
-the GPU operator registers the `nvidia` RuntimeClass.
+kubernetes.io/hostname: node1`) on the CPU (`device: cpu`, `gpus: 0`, int8,
+`STT_CPU_THREADS=6`), so node1's RTX 3090 stays free for the cluster's model
+gateway (its pipeline ranks need the whole card). large-v3-turbo with beam 5
+takes about 5.4 s for a 4.6 s take on node1. To go back to the GPU, set
+`device: cuda`, `gpus: 1` and `runtimeClassName: nvidia` (node1's containerd
+default runtime is `runc`; the GPU operator registers the `nvidia`
+RuntimeClass).
 
 The model cache is a **hostPath** on node1, `/home/nymph/models/whisper`, not a
 PVC. Weights then survive pod restarts, PVC deletion and `helm uninstall`, sit
 on the same disk as the other node1 data (backups), and the pod is pinned to
-node1 anyway because of the GPU. The volume is `type: Directory`, so the
+node1 anyway. The volume is `type: Directory`, so the
 directory must exist before the first deploy (a typo fails the pod instead of
 creating a root-owned directory), and the pod runs as `1000:1000` (nymph) so it
 can write there:
