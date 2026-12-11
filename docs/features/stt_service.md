@@ -15,7 +15,7 @@ takes backend); clients never talk to it.
   downloaded once into a persistent cache, offline start afterwards.
 - Its own image (`stt/Dockerfile`, CUDA 12 + cuDNN 9 runtime base) and chart
   component (`stt.*`, `templates/stt/`), the backend's `STT_URL`, and the
-  homelab deployment on node1's RTX 3090.
+  homelab deployment on node1's CPU.
 
 ## Non-scope
 
