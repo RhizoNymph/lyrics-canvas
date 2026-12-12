@@ -1,6 +1,11 @@
 package dev.nymph.lyrics.app.wordbank
 
+import dev.nymph.lyrics.app.rhyme.match.InMemoryRhymeMatchStore
+import dev.nymph.lyrics.app.rhyme.match.RhymeMatchStore
 import dev.nymph.lyrics.app.rhyme.order.InMemoryRhymeOrderStore
+import dev.nymph.lyrics.logic.rhyme.MatchChoice
+import dev.nymph.lyrics.logic.rhyme.prefixMode
+import dev.nymph.lyrics.model.PrefixMode
 import dev.nymph.lyrics.app.rhyme.order.RhymeOrderStore
 import dev.nymph.lyrics.model.RhymeOrder
 import androidx.lifecycle.ViewModel
@@ -68,6 +73,7 @@ class WordBankViewModel(
     private val repo: WordBankRepository,
     private val canvas: WordBankCanvasPort,
     private val orders: RhymeOrderStore = InMemoryRhymeOrderStore(),
+    private val matches: RhymeMatchStore = InMemoryRhymeMatchStore(),
 ) : ViewModel(), TagTarget<BankWordId> {
     private val _state = MutableStateFlow(WordBankUiState())
     val state: StateFlow<WordBankUiState> = _state.asStateFlow()
@@ -86,6 +92,7 @@ class WordBankViewModel(
         // The local copy changes with every edit and sync; a loaded list follows it.
         viewModelScope.launch { repo.observeWords().collect { list -> updateWords { list } } }
         viewModelScope.launch { orders.order.collect { applyRhymeOrder(it) } }
+        viewModelScope.launch { matches.choice.collect { applyRhymeMatch(it) } }
     }
 
     private fun message(text: String) {
@@ -317,6 +324,23 @@ class WordBankViewModel(
         viewModelScope.launch { orders.save(order) }
     }
 
+    /**
+     * The device's Rhyme | Prefix choice changed (here or on the rhyme sheet): a shown rhymes-with
+     * list is fetched again with it ("Shares a prefix with" in prefix mode).
+     */
+    private fun applyRhymeMatch(choice: MatchChoice) {
+        if (_state.value.rhymesWith.match == choice) return
+        _state.update { it.copy(rhymesWith = it.rhymesWith.copy(match = choice)) }
+        val s = _state.value
+        if (s.tab == WordBankTab.RHYMES && s.rhymeView == RhymeView.RHYMES_WITH && s.rhymesWith.result !is Remote.Idle) loadRhymesWith()
+    }
+
+    /** The rhymes-with Rhyme | Prefix switch: refetch with [choice] and remember it on this device. */
+    fun setRhymesMatch(choice: MatchChoice) {
+        applyRhymeMatch(choice)
+        viewModelScope.launch { matches.save(choice) }
+    }
+
     /** Rank the filtered bank against the typed text, else the one selected word; neither: ask for one. */
     fun loadRhymesWith() {
         val s = _state.value
@@ -327,7 +351,15 @@ class WordBankViewModel(
             return
         }
         val order = s.rhymesWith.order
-        val request = BankRhymesRequest.of(anchor, tagFilter = tagFilterParam(s.filter), minScore = s.rhymesWith.minScore, order = order)
+        val match = s.rhymesWith.match
+        val request = BankRhymesRequest.of(
+            anchor,
+            tagFilter = tagFilterParam(s.filter),
+            minScore = s.rhymesWith.minScore,
+            order = order,
+            match = match.kind,
+            prefixMode = match.prefixMode ?: PrefixMode.SOUND,
+        )
         _state.update { it.copy(rhymesWith = it.rhymesWith.copy(result = Remote.Loading, needsAnchor = false, askedOrder = order)) }
         rhymesJob = viewModelScope.launch {
             val result = when (val r = repo.rhymes(request)) {

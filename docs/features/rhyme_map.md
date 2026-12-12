@@ -315,6 +315,24 @@ Wire types (spec branch): TS in `frontend/src/types/` and Kotlin in
   adds its words to the word bank. Sets reload with the columns.
 - Word bank: the Rhymes tab gets the same switch; prefix title "Shares a prefix with".
 
+#### Android (feat/android-prefix-and-sets)
+
+Details in [android_rhyme_patterns.md](./android_rhyme_patterns.md#prefix-and-sets) and
+[android_word_bank.md](./android_word_bank.md#prefix-match-shares-a-prefix-with).
+
+- One choice per device (`RhymeMatchStore`, DataStore key `rhyme_match`: `rhyme`, `prefix:sound`,
+  `prefix:spelling`) shared by the sheet's single-anchor view, the pattern columns and the word bank,
+  like the order toggle. The pure type is `MatchChoice` (`Rhyme` | `Prefix(mode)`) in `:core:logic`,
+  so a prefix mode without prefix cannot be represented.
+- Requests send `match` / `prefix_mode` only when non-default and never `min_prefix_letters` (the
+  client always uses the server's 3). In prefix mode the sheet does not ask for `rhythm_fit` (and hides
+  the toggle) and pattern suggest does not ask for `line_matches` (the Whole lines tab says why).
+- Pattern pages after the first send `sets: false`; the first page leaves `sets` / `set_limit` to the
+  server defaults (true / 20). Sets with a dismissed pick are hidden; a set tap replaces the tray with
+  its picks for the on slots.
+- Spelling candidates highlight the first `prefix_letters` letters (Unicode letters counted, `'` `-`
+  and spaces skipped, as `spelling_letters` does).
+
 ## Data flow
 
 ```
@@ -363,7 +381,15 @@ Phase 2 (planned): `backend/app/services/phonetics/{front_index.py, spelling_ind
 `backend/app/services/rhyme_map_service.py`, endpoint in `backend/app/api/nlp.py`,
 `backend/app/services/rhyme_pattern/sets.py`, prefix handling in `rhyme_suggest_service.py`,
 `rhyme_pattern/suggest.py`, `rhyme_pattern_service.py`, `word_bank/rhymes`; web API client, map store,
-overlay, sidebar switch, sets list; Android repository, map view-model, overlay, sheet switch, sets list.
+overlay, sidebar switch, sets list; Android repository, map view-model, overlay.
+
+Android prefix and sets (`feat/android-prefix-and-sets`): `:core:logic` `logic/rhyme/MatchChoice.kt`
+(`MatchChoice`, `MatchFields`, `requestFields`, `withKind` / `withMode`, `stored` / `parseMatchChoice`,
+labels, `bankMatchTitle`, `depthLabel`, `PrefixHighlight` / `prefixHighlight`) and
+`logic/rhyme/pattern/PatternSets.kt` (`visibleSets`, `firstPageSets`, `trayFromSet`, `setInTray`,
+`setTexts`, `setBankWords`); `RhymeQueryParams.match`, `PatternParams.match`; `:app`
+`rhyme/match/RhymeMatchStore.kt`, `rhyme/match/MatchUi.kt` (`MatchToggle`, `prefixAnnotated`),
+`rhyme/pattern/ui/SetsListView.kt`; view-models `setMatch` / `setRhymesMatch`, `useSet`, `toggleSets`.
 
 ## Invariants
 

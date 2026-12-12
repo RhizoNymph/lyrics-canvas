@@ -1,5 +1,7 @@
 package dev.nymph.lyrics.app.wordbank
 
+import dev.nymph.lyrics.logic.rhyme.MatchChoice
+import dev.nymph.lyrics.logic.rhyme.bankMatchTitle
 import dev.nymph.lyrics.logic.rhyme.BandedItem
 import dev.nymph.lyrics.logic.rhyme.OrderPresentation
 import dev.nymph.lyrics.logic.rhyme.orderPresentation
@@ -71,7 +73,12 @@ data class RhymesWithState(
     val order: RhymeOrder = RhymeOrder.RHYME,
     /** The order asked for with the request that [result] answers. */
     val askedOrder: RhymeOrder = RhymeOrder.RHYME,
+    /** Rhyme or prefix (the device's choice, shared with the rhyme sheet). */
+    val match: MatchChoice = MatchChoice.DEFAULT,
 ) {
+    /** "Rhymes with", or "Shares a prefix with" in prefix mode. */
+    val title: String get() = bankMatchTitle(match)
+
     /** Headers or not, and the "Meaning order unavailable" note, for the loaded matches. */
     val presentation: OrderPresentation
         get() = when (val r = result) {

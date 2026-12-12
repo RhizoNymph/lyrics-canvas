@@ -51,6 +51,8 @@ snippet on the canvas it was opened from.
   `TagTarget<K>`, `FilterTextStore`, `TagChangeListener`) so the filter bar, presets and picker
   serve both snippets and words with one implementation.
 
+- **Prefix match** (Rhymes with): the Rhyme | Prefix switch (Sound | Spelling) shared with the rhyme
+  sheet; see [Prefix match](#prefix-match-shares-a-prefix-with).
 - **Order** (Rhymes with): the "Rhyme" / "Rhyme, then meaning" toggle shared with the rhyme sheet;
   meaning order shows band headers and "≈NN%" per match. See
   [android_rhyme_meaning_order.md](./android_rhyme_meaning_order.md).
@@ -118,6 +120,27 @@ Make snippet: draftText(words, selection) -> DraftState(text, FREESTYLE)
                 -> CanvasViewModel: POST /api/canvases/{id}/snippets at viewportCenter, insert, select,
                    reveal in list mode -> DraftCreateResult (Created | Failed | CanvasNotLoaded)
 ```
+
+### Prefix match ("Shares a prefix with")
+
+```
+RhymesTab -> MatchToggle(rhymesWith.match) -> WordBankViewModel.setRhymesMatch(choice)
+  -> applyRhymeMatch: rhymesWith.match = choice; refetch when the Rhymes tab shows Rhymes with and a
+     list was asked for (not Idle) -> RhymeMatchStore.save (shared with the rhyme sheet; a change there
+     arrives through RhymeMatchStore.choice and refetches the same way)
+loadRhymesWith -> BankRhymesRequest.of(..., match = choice.kind, prefixMode = choice.prefixMode ?: SOUND)
+                  (match / prefix_mode only when non-default; min_prefix_letters never sent)
+title = bankMatchTitle(match): "Rhymes with" | "Shares a prefix with" (view chip, field label);
+rows: prefixAnnotated(word.text, match.prefixLetters) highlights the shared letters in spelling mode
+offline: LocalWordBankRepository.rhymes is gated -> Remote.Failed(needs connection), as before
+```
+
+Files: `app/.../wordbank/WordBankViewModel.kt` (`matches` store, `setRhymesMatch`),
+`WordBankUiState.kt` (`RhymesWithState.match`, `title`), `WordBankViewModels.kt` (passes
+`container.rhymeMatches`), `ui/RhymesTab.kt` (switch, title, highlight). Pure helpers in
+`:core:logic` `logic/rhyme/MatchChoice.kt`; store in `app/.../rhyme/match/RhymeMatchStore.kt`
+(see [android_rhyme_patterns.md](./android_rhyme_patterns.md#prefix-and-sets)). Tests:
+`app/.../wordbank/WordBankMatchTest`, `core/data/.../PrefixAndSetsRepositoryTest`.
 
 ### Quick add (rhyme sheet, editor)
 
@@ -192,6 +215,7 @@ including `Retry-After`); `app/.../wordbank/WordBankViewModelTest`, `WordBankQui
 - The word bank filter text lives only under `word_bank_filter`; canvas filters keep `filter:<id>`.
 - Tag edits from either tag controls reach the other through `TagChangeListener` (word bank →
   canvas below); the word list shows only server-confirmed tag changes.
+- The rhymes-with view and the rhyme sheet always use the same match choice; families ignore it.
 - Nothing throws: failures are `WordBankError` / `TagError` state, inline text, snackbars or toasts.
 
 ## Contract notes

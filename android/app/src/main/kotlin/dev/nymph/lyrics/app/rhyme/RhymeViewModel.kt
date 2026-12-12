@@ -4,10 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.nymph.lyrics.data.repository.NlpRepository
 import dev.nymph.lyrics.data.repository.SnippetRepository
+import dev.nymph.lyrics.app.rhyme.match.InMemoryRhymeMatchStore
+import dev.nymph.lyrics.app.rhyme.match.RhymeMatchStore
 import dev.nymph.lyrics.app.rhyme.order.InMemoryRhymeOrderStore
 import dev.nymph.lyrics.app.rhyme.order.RhymeOrderStore
 import dev.nymph.lyrics.app.rhyme.rhythm.InMemoryRhythmFitStore
 import dev.nymph.lyrics.app.rhyme.rhythm.RhythmFitStore
+import dev.nymph.lyrics.logic.rhyme.MatchChoice
 import dev.nymph.lyrics.logic.rhyme.RangeClickState
 import dev.nymph.lyrics.logic.rhyme.ResultOrdering
 import dev.nymph.lyrics.logic.rhyme.RhymeOperation
@@ -87,7 +90,9 @@ private fun RhymeQueryPlan.identity(): Any = listOf(this::class, queryKey(), exc
  * The order ("Rhyme" / "Rhyme, then meaning") is part of the query params, follows the device's
  * choice in [orders] and is saved there by [setOrder]; a change re-queries from the first page.
  * "Fit rhythm" works the same way through [rhythm] and [setRhythmFit] (sent only with a snippet
- * anchor; the outcome of the first page holds for later pages).
+ * anchor; the outcome of the first page holds for later pages). The Rhyme | Prefix switch
+ * follows [matches] and is saved there by [setMatch] (shared with pattern mode and the word bank);
+ * prefix never asks for rhythm fit.
  */
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class RhymeViewModel(
@@ -97,6 +102,7 @@ class RhymeViewModel(
     private val debounceMs: Long = RHYME_QUERY_DEBOUNCE_MS,
     private val orders: RhymeOrderStore = InMemoryRhymeOrderStore(),
     private val rhythm: RhythmFitStore = InMemoryRhythmFitStore(),
+    private val matches: RhymeMatchStore = InMemoryRhymeMatchStore(),
 ) : ViewModel() {
     private val session = MutableStateFlow(RhymeUiState(canvas = port.currentRhymeView()))
     val state: StateFlow<RhymeUiState> = session.asStateFlow()
@@ -114,6 +120,16 @@ class RhymeViewModel(
         }
         viewModelScope.launch { orders.order.collect(::applyOrder) }
         viewModelScope.launch { rhythm.enabled.collect(::applyRhythmFit) }
+        viewModelScope.launch { matches.choice.collect(::applyMatch) }
+    }
+
+    private fun applyMatch(choice: MatchChoice) =
+        session.update { if (it.params.match == choice) it else it.copy(params = it.params.copy(match = choice)) }
+
+    /** The Rhyme | Prefix switch and its Sound | Spelling sub-toggle: re-query and remember it on this device. */
+    fun setMatch(choice: MatchChoice) {
+        applyMatch(choice)
+        viewModelScope.launch { matches.save(choice) }
     }
 
     private fun applyRhythmFit(on: Boolean) =
