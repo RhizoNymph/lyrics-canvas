@@ -30,6 +30,8 @@ export default function RhymeSidebar() {
 
   return (
     <div
+      // While the editor's rhyme map is open, clicks here keep the editor (and the map) open.
+      data-rhyme-sidebar
       style={{
         width: patternOn ? PATTERN_SIDEBAR_WIDTH : SIDEBAR_WIDTH,
         flexShrink: 0,

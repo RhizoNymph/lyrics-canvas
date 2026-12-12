@@ -8,6 +8,7 @@ import { createVoiceApi } from './voice';
 import { createWordBankApi } from './wordBank';
 import { createSearchApi } from './search';
 import { createRhymePatternApi } from './rhymePattern';
+import { createRhymeMapApi } from './rhymeMap';
 import { createApiTokenApi } from './apiTokens';
 import { createScoreApi } from './score';
 
@@ -149,6 +150,9 @@ export const nlpApi = {
 
 // ---- Rhyme patterns across lines (see api/rhymePattern.ts) ----
 export const rhymePatternApi = createRhymePatternApi(api);
+
+// ---- Rhyme map (typed, RhymeMapError rejections) ----
+export const rhymeMapApi = createRhymeMapApi(api);
 
 // ---- Export ----
 export const exportApi = {

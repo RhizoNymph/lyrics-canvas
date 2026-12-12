@@ -7,7 +7,7 @@ import { currentRhymeOrder } from './rhymeOrderStore';
 import { format, parse } from '@/lib/tagExpr';
 import { materializePosition } from '@/lib/rhyme/materializePosition';
 import {
-  EMPTY_PICKS, PatternError, appendLineMatches, appendSlotPage, applySlotEdit, buildDetectRequest, buildSuggestRequest,
+  EMPTY_PICKS, PatternError, appendLineMatches, appendSlotPage, applySlotEdit, applySlotEdits, buildDetectRequest, buildSuggestRequest,
   describeSlotEditError, dismissFromResults, firstPageResults, initialEditState, letterLookup, lineMatchDerivedFrom, pickTexts,
   prunePicks, serverSlotsOf, slotLetter, toPatternError, togglePick, trayEntries, tupleText,
 } from '@/lib/rhyme/pattern';
@@ -73,6 +73,8 @@ export interface RhymePatternState {
   setDetectMinScore: (v: number) => void;
   /** Apply a slot edit; a refused one leaves the slots alone and sets `notice`. useRhymePatternQuery re-queries. */
   edit: (e: SlotEdit) => void;
+  /** Apply several slot edits all or nothing (rhyme map "Use as slot"); returns the refusal message, or null. */
+  editAll: (edits: readonly SlotEdit[]) => string | null;
   /** First page of every on slot plus the line matches. Debounced by useRhymePatternQuery after edits. */
   runSuggest: () => Promise<void>;
   loadMoreSlot: (slotId: string) => Promise<void>;
@@ -248,6 +250,22 @@ export const useRhymePatternStore = create<RhymePatternState>((set, get) => {
       }
       const ids = new Set(result.state.slots.map((s) => s.id));
       set({ view: { ...v, edit: result.state, picks: prunePicks(v.picks, ids) }, notice: null });
+    },
+
+    editAll: (edits) => {
+      const v = ready();
+      if (v === null) return 'Pattern mode is not open.';
+      const result = applySlotEdits(v.edit, edits);
+      if (!result.ok) {
+        const known = letterLookup(v.edit);
+        // A slot the edits were starting has no letter yet.
+        const notice = describeSlotEditError(result.error, (id) => (v.edit.slots.some((x) => x.id === id) ? known(id) : '(new)'));
+        set({ notice });
+        return notice;
+      }
+      const ids = new Set(result.state.slots.map((s) => s.id));
+      set({ view: { ...v, edit: result.state, picks: prunePicks(v.picks, ids) }, notice: null });
+      return null;
     },
 
     runSuggest: async () => {
