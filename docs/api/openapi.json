@@ -294,8 +294,7 @@
           "score",
           "match_depth",
           "band",
-          "similarity",
-          "prefix_letters"
+          "similarity"
         ],
         "title": "BankRhymeMatch",
         "type": "object"
