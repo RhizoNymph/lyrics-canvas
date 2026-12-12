@@ -113,7 +113,8 @@ class BankRhymeMatch(BaseModel):
     match_depth: int
     band: Band
     similarity: float | None  # cosine to the anchor text (4 decimals); None unless meaning order was applied
-    prefix_letters: int | None = None  # shared leading letters; set only for match="prefix", prefix_mode="spelling"
+    # shared leading letters; set only for match="prefix", prefix_mode="spelling" (omitted otherwise)
+    prefix_letters: int | None = Field(None, exclude_if=lambda v: v is None)
 
     model_config = _RESPONSE_CONFIG
 

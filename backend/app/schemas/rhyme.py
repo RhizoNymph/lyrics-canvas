@@ -191,7 +191,8 @@ class RhymeCandidateModel(RhymeUnitModel):
     source: SourceName
     band: Band  # from score: perfect >= 0.95 > strong >= 0.85 > near >= 0.75 > loose
     similarity: float | None  # cosine to the meaning target (4 decimals); None unless meaning order was applied
-    prefix_letters: int | None = None  # shared leading letters; set only for match="prefix", prefix_mode="spelling"
+    # shared leading letters; set only for match="prefix", prefix_mode="spelling" (omitted otherwise)
+    prefix_letters: int | None = Field(None, exclude_if=lambda v: v is None)
 
 
 class RhymeSuggestCandidateModel(RhymeCandidateModel):

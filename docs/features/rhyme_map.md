@@ -77,7 +77,7 @@ echo is left off the wire (`Field(exclude_if=...)`): absent `match` means `"rhym
 `prefix_mode` means `"sound"`. So rhyme responses keep their earlier shape, and the TS and Kotlin types
 default the fields. `RhymeMapResponse` always carries both (required fields).
 
-Candidates gain `prefix_letters: int | None = None` (shared leading letters; set only in spelling mode)
+Candidates gain `prefix_letters: int | None` (shared leading letters; set only in spelling mode, omitted from the JSON otherwise, like the echoes)
 on `RhymeCandidateModel` (and so `RhymeSuggestCandidateModel` and `PatternCandidateModel`) and on
 `BankRhymeMatch`. In prefix mode `score`, `band` and `match_depth` keep their meaning but come from the
 front scorer: `match_depth` = leading syllables (sound) that score >= 0.8; spelling sets
