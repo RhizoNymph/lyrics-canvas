@@ -36,6 +36,8 @@ import dev.nymph.lyrics.data.repository.HttpTagPresetRepository
 import dev.nymph.lyrics.data.repository.TagPresetRepository
 import dev.nymph.lyrics.data.repository.TagRepository
 import dev.nymph.lyrics.app.tags.DataStoreTagFilterStore
+import dev.nymph.lyrics.app.rhyme.match.DataStoreRhymeMatchStore
+import dev.nymph.lyrics.app.rhyme.match.RhymeMatchStore
 import dev.nymph.lyrics.app.rhyme.order.DataStoreRhymeOrderStore
 import dev.nymph.lyrics.app.rhyme.order.RhymeOrderStore
 import dev.nymph.lyrics.app.rhyme.rhythm.DataStoreRhythmFitStore
@@ -158,6 +160,9 @@ class AppContainer(
 
     /** The rhyme sheet's "Fit rhythm" switch, per device (DataStore `rhyme_order`, key `rhyme_rhythm_fit`). */
     val rhythmFit: RhythmFitStore = DataStoreRhythmFitStore(appContext.rhymeOrderDataStore)
+
+    /** Rhyme | Prefix (Sound | Spelling) for the rhyme sheet, pattern columns and word bank, per device (DataStore `rhyme_order`, key `rhyme_match`). */
+    val rhymeMatches: RhymeMatchStore = DataStoreRhymeMatchStore(appContext.rhymeOrderDataStore)
 
     /** Score drafts and exports: server-only, and only once the snippet's changes have synced. */
     val scoreTools: ScoreToolsRepository = GatedScoreToolsRepository(HttpScoreToolsRepository(api), sync.gate, sync.local)

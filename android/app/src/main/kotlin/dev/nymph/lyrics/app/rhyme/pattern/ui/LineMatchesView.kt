@@ -31,15 +31,22 @@ import dev.nymph.lyrics.app.ui.theme.Palette
 import dev.nymph.lyrics.model.LineMatch
 import java.util.Locale
 
-/** The user's own lines that already hit 2+ slots in order; tap one to materialize it next to the anchor. */
+/**
+ * The user's own lines that already hit 2+ slots in order; tap one to materialize it next to the
+ * anchor. In prefix mode ([prefix]) there are none (the server only matches whole lines by rhyme).
+ */
 @Composable
-fun LineMatchesView(session: PatternSession, chips: List<SlotChip>, vm: PatternViewModel, modifier: Modifier = Modifier) {
+fun LineMatchesView(session: PatternSession, chips: List<SlotChip>, vm: PatternViewModel, modifier: Modifier = Modifier, prefix: Boolean = false) {
     val list = session.lineMatches
     LazyColumn(modifier) {
         if (list.matches.isEmpty()) {
             item(key = "empty") {
                 Text(
-                    if (session.loading) "Searching…" else "None of your lines hit 2 or more of these slots.",
+                    when {
+                        prefix -> "Whole-line matches are for rhymes; switch to Rhyme to see them."
+                        session.loading -> "Searching…"
+                        else -> "None of your lines hit 2 or more of these slots."
+                    },
                     color = Palette.Muted,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(12.dp),

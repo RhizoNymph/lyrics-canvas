@@ -42,6 +42,7 @@ import dev.nymph.lyrics.app.rhyme.pattern.skipText
 import dev.nymph.lyrics.app.rhyme.pattern.slotChips
 import dev.nymph.lyrics.app.tags.TagsUiState
 import dev.nymph.lyrics.app.ui.theme.Palette
+import dev.nymph.lyrics.logic.rhyme.isPrefix
 
 /** The top part (lines, legend, controls) scrolls on its own so the lists keep most of the height. */
 private val TOP_MAX_HEIGHT = 320.dp
@@ -134,8 +135,17 @@ fun PatternPanel(
             }
             val content = Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp)
             when (session.tab) {
-                PatternTab.SLOTS -> SlotColumnsView(session, chips, vm, onAddToBank, content.padding(horizontal = 6.dp), order = state.params.order)
-                PatternTab.LINES -> LineMatchesView(session, chips, vm, content)
+                PatternTab.SLOTS -> SlotColumnsView(
+                    session,
+                    chips,
+                    vm,
+                    onAddToBank,
+                    content.padding(horizontal = 6.dp),
+                    order = state.params.order,
+                    match = state.params.match,
+                    setsOpen = state.setsOpen,
+                )
+                PatternTab.LINES -> LineMatchesView(session, chips, vm, content, prefix = state.params.match.isPrefix)
             }
         }
     }

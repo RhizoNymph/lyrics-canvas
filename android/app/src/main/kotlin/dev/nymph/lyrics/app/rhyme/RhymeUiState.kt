@@ -11,6 +11,7 @@ import dev.nymph.lyrics.logic.rhyme.RhymeError
 import dev.nymph.lyrics.logic.rhyme.RhymeQueryParams
 import dev.nymph.lyrics.logic.rhyme.ShownRange
 import dev.nymph.lyrics.logic.rhyme.SlotMode
+import dev.nymph.lyrics.logic.rhyme.isPrefix
 import dev.nymph.lyrics.logic.rhyme.listRows
 import dev.nymph.lyrics.logic.rhyme.parseManualSlot
 import dev.nymph.lyrics.logic.rhyme.rhythmFitEligible
@@ -94,9 +95,9 @@ data class RhymeUiState(
 
     val canLoadMore: Boolean get() = canLoadMoreRows(loading, offset, total)
 
-    /** "Fit rhythm" is offered only while a snippet chip anchors the query. */
+    /** "Fit rhythm" is offered only for rhymes, while a snippet chip anchors the query. */
     val rhythmToggleShown: Boolean
-        get() = canvas?.let { rhythmFitEligible(it.selectedIds, it.selectedSnippets, excluded) } == true
+        get() = !params.match.isPrefix && canvas?.let { rhythmFitEligible(it.selectedIds, it.selectedSnippets, excluded) } == true
 
     /** Why rhythm fit was asked for and not applied to the shown rows; null otherwise. */
     val rhythmNote: String? get() = rhythmNoteOf(ordering.rhythm)
