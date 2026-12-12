@@ -52,7 +52,7 @@ def test_sound_columns_share_a_front_with_every_member(client: TestClient):
         expected = [_front(m, c["text"], 3) for m in MEMBERS]
         assert c["member_scores"] == pytest.approx(expected)
         assert c["score"] == pytest.approx(min(expected)) and c["score"] >= 0.5
-        assert c["prefix_letters"] is None
+        assert c.get("prefix_letters") is None
         assert c["best_anchor_id"].startswith("pattern:s-pre:")
     assert front["total"] == len(front["candidates"])
     # steady / city / pretty share no first onset

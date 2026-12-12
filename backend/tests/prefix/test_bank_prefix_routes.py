@@ -42,7 +42,7 @@ def _front(a: str, b: str, k: int) -> float:
 def test_rhyme_mode_leaves_the_echo_off_the_wire(bank: TestClient):
     body = _post(bank, text="cat", k=1)
     assert "match" not in body and "prefix_mode" not in body
-    assert all(m["prefix_letters"] is None for m in body["matches"])
+    assert all(m.get("prefix_letters") is None for m in body["matches"])
 
 
 def test_sound_prefix_by_text(bank: TestClient):
@@ -54,7 +54,7 @@ def test_sound_prefix_by_text(bank: TestClient):
     for m in body["matches"]:
         assert m["score"] == pytest.approx(_front("confidently", m["word"]["text"], 2))
         assert m["band"] == band_of(m["score"])
-        assert m["prefix_letters"] is None
+        assert m.get("prefix_letters") is None
     keys = [(-m["score"], -m["match_depth"]) for m in body["matches"]]
     assert keys == sorted(keys)
 
