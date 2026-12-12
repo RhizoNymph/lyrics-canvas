@@ -4,16 +4,17 @@ import { useCanvasStore } from './canvasStore';
 import { useRhymeStore } from './rhymeStore';
 import { useWordBankStore } from './wordBankStore';
 import { currentRhymeOrder } from './rhymeOrderStore';
+import { currentMatch } from './rhymeMatchStore';
 import { format, parse } from '@/lib/tagExpr';
 import { materializePosition } from '@/lib/rhyme/materializePosition';
 import {
   EMPTY_PICKS, PatternError, appendLineMatches, appendSlotPage, applySlotEdit, buildDetectRequest, buildSuggestRequest,
   describeSlotEditError, dismissFromResults, firstPageResults, initialEditState, letterLookup, lineMatchDerivedFrom, pickTexts,
-  prunePicks, serverSlotsOf, slotLetter, toPatternError, togglePick, trayEntries, tupleText,
+  picksFromSet, prunePicks, serverSlotsOf, setTexts, slotLetter, toPatternError, togglePick, trayEntries, tupleText,
 } from '@/lib/rhyme/pattern';
 import type { LineRange, PatternParams, PatternResults, PatternSession, SlotEdit, SlotEditState, SuggestPage, TuplePicks } from '@/lib/rhyme/pattern';
 import { PATTERN_DETECT_MIN_SCORE, PATTERN_DETECT_MIN_SCORE_FLOOR, PATTERN_LINE_MATCH_PAGE_SIZE, PATTERN_PAGE_SIZE } from '@/types/rhymePattern';
-import type { PatternCandidate, PatternLine, PatternSlot } from '@/types/rhymePattern';
+import type { PatternCandidate, PatternLine, PatternSet, PatternSlot } from '@/types/rhymePattern';
 import type { SourceName } from '@/types/rhyme';
 
 /**
@@ -80,6 +81,10 @@ export interface RhymePatternState {
   dismiss: (id: string) => void;
   togglePick: (slotId: string, candidate: PatternCandidate) => void;
   clearPicks: () => void;
+  /** Put a ranked set in the tuple tray, replacing what is there. */
+  applySet: (set: PatternSet) => void;
+  /** Add a ranked set's words to the word bank (one batch; the word bank toast reports it). */
+  addSetToBank: (set: PatternSet) => Promise<void>;
   /** Create a snippet next to the anchor with one line: the picks in slot order. */
   makeSnippet: () => Promise<void>;
   addPicksToBank: () => Promise<void>;
@@ -111,7 +116,7 @@ function enabledSources(sources: { notes: boolean; dictionary: boolean }): Sourc
   return out;
 }
 
-/** The shared rhyme controls (and the viewer's rhyme order) as request params, or the local tag-filter refusal. */
+/** The shared rhyme controls (and the viewer's rhyme order and match) as request params, or the local tag-filter refusal. */
 function currentParams(dismissed: ReadonlySet<string>): PatternParams | PatternError {
   const rhyme = useRhymeStore.getState();
   const filter = parse(rhyme.tagFilterText);
@@ -123,6 +128,7 @@ function currentParams(dismissed: ReadonlySet<string>): PatternParams | PatternE
     tagFilter: filter.expr === null ? null : format(filter.expr),
     excludeIds: [...dismissed],
     order: currentRhymeOrder(),
+    match: currentMatch(),
   };
 }
 
@@ -182,8 +188,8 @@ export const useRhymePatternStore = create<RhymePatternState>((set, get) => {
     if (v === null) return null;
     const live = currentParams(get().dismissed);
     if (live instanceof PatternError) throw live;
-    // A later page keeps the order of the columns it appends to, so bands continue.
-    const params = page.kind === 'first' || v.results === null ? live : { ...live, order: v.results.ordering.requested };
+    // A later page keeps the order and match of the columns it appends to, so bands and lists continue.
+    const params = page.kind === 'first' || v.results === null ? live : { ...live, order: v.results.ordering.requested, match: v.results.match };
     const req = buildSuggestRequest(v.session, v.edit, params, page);
     if (req === null) return null;
     const res = await rhymePatternApi.suggest(req, page.kind === 'first' ? 'suggest' : 'more');
@@ -326,6 +332,18 @@ export const useRhymePatternStore = create<RhymePatternState>((set, get) => {
     clearPicks: () => {
       const v = ready();
       if (v !== null) set({ view: { ...v, picks: EMPTY_PICKS } });
+    },
+
+    applySet: (patternSet) => {
+      const v = ready();
+      if (v === null) return;
+      set({ view: { ...v, picks: picksFromSet(patternSet, new Set(v.edit.slots.map((s) => s.id))) } });
+    },
+
+    addSetToBank: async (patternSet) => {
+      const texts = setTexts(patternSet);
+      if (texts.length === 0) return;
+      await useWordBankStore.getState().addFromText(texts.join(', '), 'rhyme');
     },
 
     makeSnippet: async () => {

@@ -315,6 +315,22 @@ Wire types (spec branch): TS in `frontend/src/types/` and Kotlin in
   adds its words to the word bank. Sets reload with the columns.
 - Word bank: the Rhymes tab gets the same switch; prefix title "Shares a prefix with".
 
+**Web implementation** (`feat/web-prefix-and-sets`; details in
+[web_rhyme_patterns.md](./web_rhyme_patterns.md#rhyme--prefix) and [web_word_bank.md](./web_word_bank.md#rhymes-tab)):
+
+- One per-viewer setting `{match, prefixMode}` in `stores/rhymeMatchStore.ts` (browser storage key
+  `lyrics-canvas.rhymeMatch`), shared by the sidebar's normal mode, the pattern columns and the word bank,
+  like the rhyme order. The Sound / Spelling choice is remembered while on Rhyme; the sub-toggle is disabled
+  there. `lib/rhyme/match.ts` `matchFields` sends `match` / `prefix_mode` only when non-default and never
+  `min_prefix_letters` (no UI for it; server default 3).
+- Responses: `appliedMatch` reads absent echoes as rhyme / sound; More pages re-send the applied match of
+  the loaded list. Spelling highlights come from each row's `prefix_letters` (`PrefixText`).
+- Prefix mode: no `rhythm_fit` sent and "Fit rhythm" hidden; pattern `line_matches: false` and the
+  whole-line list hidden.
+- Sets: `components/rhyme/pattern/SetsList.tsx` above the columns; `rhymePatternStore.applySet` /
+  `addSetToBank`; `sets` omitted on the first page and `false` on later pages; sets holding a dismissed
+  candidate are dropped.
+
 ## Data flow
 
 ```
@@ -359,11 +375,27 @@ Spec branch:
 | `android/core/model/.../RhymeMap.kt` | `MapLimits`, `RhymeMapRequest`, `MapSyllableRef`, `MapMember`, `MapBand` (no loose; `rhymeBand`), `MapGroup`, `RhymeMapResponse`, `RhymeMapErrorCode` |
 | `android/core/model/src/test/.../RhymeMapDtoTest.kt` | DTO encoding / decoding / round-trip tests |
 
-Phase 2 (planned): `backend/app/services/phonetics/{front_index.py, spelling_index.py, map/}`,
+Web prefix and sets (`feat/web-prefix-and-sets`):
+
+| File | Role / key exports |
+|---|---|
+| `frontend/src/lib/rhyme/match.ts` | `MatchSetting`, `DEFAULT_MATCH_SETTING`, `matchFields`, `appliedMatch`, `isPrefix`, `isSpelling`, `sameMatch`, `matchTitle`, `prefixSplit`, `MATCH_LABELS`, `PREFIX_MODE_LABELS`, `MATCH_STORAGE_KEY`, `load/save/parseMatchSetting` |
+| `frontend/src/stores/rhymeMatchStore.ts` | `useRhymeMatchStore` (`setting`, `setMatch`, `setPrefixMode`), `currentMatch` |
+| `frontend/src/lib/rhyme/pattern/sets.ts` | `setsOf`, `setTexts`, `setHas`, `picksFromSet`, `isTraySet` |
+| `frontend/src/lib/rhyme/pattern/request.ts`, `results.ts` | match fields / `sets: false` on later pages; `PatternResults.sets`, `.match` |
+| `frontend/src/stores/rhymePatternStore.ts` | `applySet`, `addSetToBank`; params carry `currentMatch()` |
+| `frontend/src/stores/rhymeStore.ts` | match fields, `matching` (applied), no rhythm fit in prefix |
+| `frontend/src/stores/wordBankQueryStore.ts`, `lib/wordBank/queries.ts` | `rhymesMatch`; `rhymesBody(..., match)` |
+| `frontend/src/components/rhyme/match/MatchSwitch.tsx`, `PrefixText.tsx` | `MatchSwitchView`, `rhythmToggleShown`; prefix highlight |
+| `frontend/src/components/rhyme/pattern/SetsList.tsx` | the Sets list, `setScoreLabel` |
+| `frontend/src/components/rhyme/pattern/PatternPanel.tsx` | switch, sets list (`SetActions`), line matches hidden in prefix |
+| `frontend/src/components/wordBank/RhymesTab.tsx`, `RhymesWithView.tsx` | switch, "Shares a prefix with" (`rhymeTabLabel`), highlight |
+
+Phase 2, still planned elsewhere: `backend/app/services/phonetics/{front_index.py, spelling_index.py, map/}`,
 `backend/app/services/rhyme_map_service.py`, endpoint in `backend/app/api/nlp.py`,
 `backend/app/services/rhyme_pattern/sets.py`, prefix handling in `rhyme_suggest_service.py`,
 `rhyme_pattern/suggest.py`, `rhyme_pattern_service.py`, `word_bank/rhymes`; web API client, map store,
-overlay, sidebar switch, sets list; Android repository, map view-model, overlay, sheet switch, sets list.
+overlay; Android repository, map view-model, overlay, sheet switch, sets list.
 
 ## Invariants
 

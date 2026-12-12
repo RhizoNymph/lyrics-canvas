@@ -1,4 +1,5 @@
 import type { Provenance } from '@/types/rhyme';
+import type { RhymeBand } from '@/lib/rhyme/order';
 
 /** Header colours per provenance. Distinct from SNIPPET_TYPE_COLORS so candidates read as ephemeral. */
 export const PROVENANCE_COLORS: Record<Provenance, string> = {
@@ -41,3 +42,11 @@ export function slotAlpha(on: boolean, full: boolean): number {
   if (!on) return 0.3;
   return full ? 1 : 0.65;
 }
+
+/** Band dot colours (perfect .. loose), for the sets list. */
+export const BAND_DOT_COLORS: Readonly<Record<RhymeBand, string>> = {
+  perfect: '#4ade80',
+  strong: '#a3e635',
+  near: '#facc15',
+  loose: '#71717a',
+};

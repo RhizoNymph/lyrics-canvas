@@ -3,7 +3,10 @@
  * `offsets`), and the whole-line matches with their own paging. Pure merges of server pages.
  */
 import { PATTERN_LINE_MATCH_PAGE_SIZE, PATTERN_PAGE_SIZE } from '@/types/rhymePattern';
-import type { LineMatch, PatternCandidate, PatternSlot, PatternSuggestResponse } from '@/types/rhymePattern';
+import type { LineMatch, PatternCandidate, PatternSet, PatternSlot, PatternSuggestResponse } from '@/types/rhymePattern';
+import { appliedMatch } from '@/lib/rhyme/match';
+import type { MatchSetting } from '@/lib/rhyme/match';
+import { setHas, setsOf } from './sets';
 import { lineWords } from '@/lib/grid/restMarks';
 import { resultOrdering } from '@/lib/rhyme/order';
 import type { ResultOrdering, RhymeOrder } from '@/lib/rhyme/order';
@@ -24,6 +27,10 @@ export interface PatternResults {
   readonly lineMatchOffset: number;
   /** Order of the slot columns: asked for by the first page, applied by the server. Later pages keep it. */
   readonly ordering: ResultOrdering;
+  /** Ranked sets of the first page (later pages keep them); sets holding a dismissed candidate are dropped. */
+  readonly sets: readonly PatternSet[];
+  /** The match the server applied to the first page (absent echoes read as rhyme / sound). */
+  readonly match: MatchSetting;
 }
 
 /** `requested` is the order the first page was asked for (absent = rhyme). */
@@ -36,6 +43,8 @@ export function firstPageResults(res: PatternSuggestResponse, dismissed: Readonl
     lineMatches: res.line_matches.filter((m) => !dismissed.has(m.unit.id)),
     lineMatchTotal: res.line_match_total,
     lineMatchOffset: 0,
+    sets: setsOf(res).filter((set) => !set.picks.some((p) => dismissed.has(p.candidate.id))),
+    match: appliedMatch(res),
   };
 }
 
@@ -73,7 +82,8 @@ export function dismissFromResults(results: PatternResults, id: string): Pattern
   for (const [slotId, column] of results.columns) {
     columns.set(slotId, column.candidates.some((c) => c.id === id) ? { ...column, candidates: column.candidates.filter((c) => c.id !== id) } : column);
   }
-  return { ...results, columns, lineMatches: results.lineMatches.filter((m) => m.unit.id !== id) };
+  const sets = results.sets.some((set) => setHas(set, id)) ? results.sets.filter((set) => !setHas(set, id)) : results.sets;
+  return { ...results, columns, lineMatches: results.lineMatches.filter((m) => m.unit.id !== id), sets };
 }
 
 export function canLoadMoreSlot(column: SlotColumn): boolean {

@@ -24,10 +24,12 @@ interface Props {
   onMore: (slotId: string) => void;
   /** `bands`: a band header where the band changes in each column. Default plain. */
   presentation?: OrderPresentation;
+  /** The columns list prefix matches (only the empty message differs). Default false. */
+  prefix?: boolean;
 }
 
 /** One independently scrollable list per on slot (no Cartesian product). */
-export default function SlotColumns({ slots, columns, picks, paging, loading, onPick, onDismiss, onMore, presentation = 'plain' }: Props) {
+export default function SlotColumns({ slots, columns, picks, paging, loading, onPick, onDismiss, onMore, presentation = 'plain', prefix = false }: Props) {
   return (
     <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 4 }}>
       {slots.map((s) => {
@@ -45,7 +47,7 @@ export default function SlotColumns({ slots, columns, picks, paging, loading, on
               {column === undefined ? (
                 <div style={{ ...mutedStyle, padding: 6 }}>{loading ? 'Searching…' : '—'}</div>
               ) : column.candidates.length === 0 ? (
-                <div style={{ ...mutedStyle, padding: 6 }}>Nothing rhymes with every member at this score.</div>
+                <div style={{ ...mutedStyle, padding: 6 }}>{prefix ? 'Nothing shares a prefix with every member at this score.' : 'Nothing rhymes with every member at this score.'}</div>
               ) : (
                 withBandHeaders(column.candidates, presentation).map((item) =>
                   item.kind === 'header' ? (

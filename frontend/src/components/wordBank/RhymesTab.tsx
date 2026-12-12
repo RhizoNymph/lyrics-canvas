@@ -3,6 +3,9 @@ import { resolveRhymeAnchor } from '@/lib/wordBank';
 import { useWordBankStore } from '@/stores/wordBankStore';
 import { useWordBankQueryStore } from '@/stores/wordBankQueryStore';
 import { useRhymeOrderStore } from '@/stores/rhymeOrderStore';
+import { useRhymeMatchStore } from '@/stores/rhymeMatchStore';
+import { matchTitle } from '@/lib/rhyme/match';
+import type { MatchSetting } from '@/lib/rhyme/match';
 import { smallBtnStyle } from '@/components/tags/tagStyles';
 import FamiliesView from './FamiliesView';
 import RhymesWithView from './RhymesWithView';
@@ -21,9 +24,15 @@ function useDebounced(key: string, run: () => void): void {
   }, [key]);
 }
 
-/** The two rhyme views of the filtered bank. Results refetch when the bank, filter or score changes. */
+/** The "rhymes with" tab label: "Shares a prefix with" while the Rhyme | Prefix switch is on Prefix. */
+export function rhymeTabLabel(match: MatchSetting): string {
+  return matchTitle(match);
+}
+
+/** The two rhyme views of the filtered bank. Results refetch when the bank, filter, score, order or match changes. */
 export default function RhymesTab() {
   const [view, setView] = useState<RhymeView>('families');
+  const match = useRhymeMatchStore((s) => s.setting);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div role="tablist" aria-label="Rhyme view" style={{ display: 'flex', gap: 4 }}>
@@ -36,7 +45,7 @@ export default function RhymesTab() {
             onClick={() => setView(v)}
             style={{ ...smallBtnStyle, ...(view === v ? { background: '#6366f1', color: '#fff', borderColor: '#6366f1' } : {}) }}
           >
-            {v === 'families' ? 'Families' : 'Rhymes with'}
+            {v === 'families' ? 'Families' : rhymeTabLabel(match)}
           </button>
         ))}
       </div>
@@ -84,6 +93,8 @@ function RhymesWithPane() {
   const load = useWordBankQueryStore((s) => s.loadRhymes);
   const requestedOrder = useWordBankQueryStore((s) => s.rhymesOrder);
   const order = useRhymeOrderStore((s) => s.order);
+  const match = useRhymeMatchStore((s) => s.setting);
+  const matchKey = match.match === 'prefix' ? `prefix:${match.prefixMode}` : 'rhyme';
   const pinned = useRef<string | null>(null);
 
   const anchor = useMemo(() => resolveRhymeAnchor(text, selected, pinned.current), [text, selected]);
@@ -91,7 +102,7 @@ function RhymesWithPane() {
   const anchorKey = anchor === null ? 'none' : anchor.kind === 'word' ? `w:${anchor.wordId}` : `t:${anchor.text}`;
   const anchorWord = anchor?.kind === 'word' ? words.find((w) => w.id === anchor.wordId) : undefined;
 
-  useDebounced(`${anchorKey}|${revision}|${appliedText}|${minScore}|${order}`, () => void load(anchor));
+  useDebounced(`${anchorKey}|${revision}|${appliedText}|${minScore}|${order}|${matchKey}`, () => void load(anchor));
 
   return (
     <RhymesWithView
@@ -106,6 +117,7 @@ function RhymesWithPane() {
       onToggleWord={(id) => select({ type: 'toggle', id })}
       onSelectAll={(ids) => select({ type: 'add', ids })}
       requestedOrder={requestedOrder}
+      match={match}
     />
   );
 }

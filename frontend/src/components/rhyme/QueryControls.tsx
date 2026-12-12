@@ -9,9 +9,10 @@ import SourceToggles from './SourceToggles';
 import PatternShortcut from './pattern/PatternShortcut';
 import RhymeOrderToggle from './order/RhymeOrderToggle';
 import RhythmFitToggle from './rhythm/RhythmFitToggle';
+import MatchSwitch from './match/MatchSwitch';
 import { inputStyle, labelStyle, mutedStyle, errorStyle, monoStyle } from './sidebarStyles';
 
-/** Search box, anchor chips, k / min score / slot / sources / include-rare / notes tag filter. Changes re-query via useRhymeQuery. */
+/** Search box, anchor chips, k / min score / Rhyme | Prefix / order / slot / sources / include-rare / notes tag filter. Changes re-query via useRhymeQuery. */
 export default function QueryControls() {
   const typedAnchor = useRhymeStore((s) => s.typedAnchor);
   const setTypedAnchor = useRhymeStore((s) => s.setTypedAnchor);
@@ -95,6 +96,8 @@ export default function QueryControls() {
           />
         </div>
       </div>
+
+      <MatchSwitch label="Match" />
 
       <RhymeOrderToggle label="Order" />
 

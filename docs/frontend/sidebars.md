@@ -28,6 +28,9 @@ mounting (the word bank shares the slot; only one is open); `CanvasPage` renders
 - "+ bank" adds the candidate's text to the word bank (toast with the result); disabled with the reason as a
   tooltip when the text is not a valid bank entry (digits, more than 4 words, over 64 characters)
 - More loads the next 40
+- "Match" switches Rhyme / Prefix, with a Sound / Spelling sub-toggle (disabled on Rhyme); remembered per
+  viewer and shared with Pattern mode and the word bank. Spelling rows highlight their shared leading
+  letters; "Fit rhythm" is hidden in prefix mode. See [web_rhyme_patterns.md](../features/web_rhyme_patterns.md#rhyme--prefix)
 - "Order" switches Rhyme / Rhyme, then meaning ([web_rhyme_meaning_order.md](../features/web_rhyme_meaning_order.md))
 - "Fit rhythm" (shown only while a selected snippet is an anchor; remembered per viewer) asks the server to
   keep candidates with the slot's syllable count and rank them by fit to the snippet's score rhythm; rows
@@ -46,7 +49,7 @@ mounting (the word bank shares the slot; only one is open); `CanvasPage` renders
 ### Layout
 
 Width: 380px fixed, full height of the canvas area. Header, query controls (search, chips, the pattern
-shortcut, k, min score, order, fit rhythm, slot, sources, rare words, notes tag filter), status line with More, scrollable
+shortcut, k, min score, match, order, fit rhythm, slot, sources, rare words, notes tag filter), status line with More, scrollable
 result rows.
 
 ### Pattern mode
@@ -65,10 +68,13 @@ and re-runs on leaving). Top to bottom:
   slot, New slot, Remove from; edits the reducer would refuse are disabled with the reason
 - Slot legend: `A  EH D IY  3/3` chips that toggle the slot on / off, × drops it; the last refusal message
 - Empty states (no slots: the detection threshold slider; every slot off; no source)
+- Match switch (Rhyme / Prefix, Sound / Spelling) and order toggle
+- Sets (open by default): ranked word sets, one pick per slot in slot colours, band dot and score; tap puts
+  the whole set in the tuple tray (replacing it), "+ bank" adds its words to the word bank
 - One column per on slot side by side (min 160px, horizontal scroll), each scrolling on its own: text, score,
   "fits", source (my line / dict), "+ bank", ×; tap picks the row for its slot; More pages that slot only
 - Tuple tray: `steady · ___ · strong`, Make snippet (one line, next to the anchor), Add picks to word bank, Clear
-- Whole-line matches: the user's lines hitting 2+ slots, hits coloured by slot, "N of M slots", Materialize, ×, More
+- Whole-line matches (rhyme only): the user's lines hitting 2+ slots, hits coloured by slot, "N of M slots", Materialize, ×, More
 - "Search options": min score, sources, rare words, notes tag filter (shared with the normal mode) and the
   detection threshold
 

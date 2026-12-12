@@ -136,6 +136,13 @@ Rhymes with - RhymesWithPane
     in the debounce key; meaning sends order "meaning", rhymesOrder keeps what was asked;
     order_applied meaning -> band headers + ≈NN% similarity; meaning asked, rhyme applied -> "Meaning order unavailable"
     (see web_rhyme_meaning_order.md)
+  Rhyme | Prefix switch (MatchSwitch, shared with the rhyme sidebar via rhymeMatchStore):
+    in the debounce key (rhyme | prefix:sound | prefix:spelling); rhymesBody adds matchFields:
+    rhyme -> nothing, sound -> match "prefix", spelling -> match "prefix" + prefix_mode "spelling";
+    rhymesMatch keeps what was asked; on Prefix the tab, the input's label and placeholder read
+    "Shares a prefix with" (rhymeTabLabel / matchTitle) and the list is "Prefix matches";
+    matches with prefix_letters show those leading letters highlighted (PrefixText)
+    (see web_rhyme_patterns.md "Rhyme | Prefix" and rhyme_map.md)
 ```
 
 ### Related tab
@@ -192,7 +199,7 @@ DraftModal (focus trap, Esc / backdrop / Cancel discard)
 | `frontend/src/lib/wordBank/text.ts` | Word rules, splitter, batch check | `normalizeWordText`, `checkWordText`, `isValidWordText`, `describeWordProblem`, `splitAddInput`, `checkBatch`, `addInputProblem`, `needsDeleteConfirm`, `MAX_WORD_LENGTH`, `MAX_WORDS_PER_ENTRY`, `MAX_BATCH_WORDS` |
 | `frontend/src/lib/wordBank/words.ts` | Immutable bank updates, visibility | `byNewest`, `mergeWords`, `removeWords`, `patchWordTag`, `removeWordTag`, `isWordVisible`, `visibleWords`, `selectedInOrder`, `tagLinkDelta` |
 | `frontend/src/lib/wordBank/selection.ts` | Selection reducer | `selectionReducer`, `WordSelection`, `SelectionAction`, `EMPTY_SELECTION`, `clickKind` |
-| `frontend/src/lib/wordBank/queries.ts` | Request bodies, related retry, rhyme anchor | `tagFilterParam`, `familiesBody`, `rhymesBody`, `checkRelatedQuery`, `searchRelated`, `resolveRhymeAnchor`, `DEFAULT_FAMILY_MIN_SCORE`, `DEFAULT_RHYME_MIN_SCORE`, `MAX_RELATED_TRIES` |
+| `frontend/src/lib/wordBank/queries.ts` | Request bodies (rhymes: order and match fields), related retry, rhyme anchor | `tagFilterParam`, `familiesBody`, `rhymesBody`, `checkRelatedQuery`, `searchRelated`, `resolveRhymeAnchor`, `DEFAULT_FAMILY_MIN_SCORE`, `DEFAULT_RHYME_MIN_SCORE`, `MAX_RELATED_TRIES` |
 | `frontend/src/lib/wordBank/draft.ts` | Draft, add summary, field selection | `draftFromWords`, `SnippetDraft`, `DEFAULT_DRAFT_TYPE`, `isDraftCreatable`, `addSummary`, `selectedFieldText` |
 | `frontend/src/lib/wordBank/keys.ts` | Shortcuts | `isWordBankShortcut`, `isAddSelectionShortcut`, labels |
 | `frontend/src/lib/wordBank/fixtures.ts` | Test fixtures | `bw`, `wtag` |
@@ -201,7 +208,7 @@ DraftModal (focus trap, Esc / backdrop / Cancel discard)
 | `frontend/src/lib/tags/picker.ts` | Toggle plan for any taggable | `Taggable`, `TagToggle`, `planTagToggle` (`planToggle` wraps it) |
 | `frontend/src/lib/voice/target.ts` | Shared new-snippet position | `newSnippetPosition` |
 | `frontend/src/stores/wordBankStore.ts` | Bank, filter, selection, writes, notices, tag sync | `useWordBankStore`, `selectVisibleWords`, `WordBankNotice`, `AddSource` |
-| `frontend/src/stores/wordBankQueryStore.ts` | Families, rhymes with, related | `useWordBankQueryStore`, `Remote`, `RelatedState`, `markRelatedInBank` |
+| `frontend/src/stores/wordBankQueryStore.ts` | Families, rhymes with (asks with the viewer's order and match: `rhymesOrder`, `rhymesMatch`), related | `useWordBankQueryStore`, `Remote`, `RelatedState`, `markRelatedInBank` |
 | `frontend/src/stores/tagStore.ts` | `forgetTag`, `adjustWordCount`, word bank sync on update/delete | |
 | `frontend/src/stores/uiStore.ts` | `rightPanel`, `toggleWordBank` | `RightPanel` |
 | `frontend/src/stores/canvasStore.ts` | `addSnippetFromText(..., snippet_type)` | |
@@ -216,8 +223,8 @@ DraftModal (focus trap, Esc / backdrop / Cancel discard)
 | `frontend/src/components/wordBank/WordList.tsx`, `WordRow.tsx` | List and rows, inline rename | default |
 | `frontend/src/components/wordBank/SelectionBar.tsx` | Tags / Make snippet / Delete / Clear | default, `DeleteStep` |
 | `frontend/src/components/wordBank/Popover.tsx` | Button + popover | default |
-| `frontend/src/components/wordBank/RhymesTab.tsx` | Families / Rhymes with containers | default, `RhymeView` |
-| `frontend/src/components/wordBank/FamiliesView.tsx`, `RhymesWithView.tsx` | Rhyme views | default, `WordChips` |
+| `frontend/src/components/wordBank/RhymesTab.tsx` | Families / Rhymes with containers; the second tab is "Shares a prefix with" on Prefix | default, `RhymeView`, `rhymeTabLabel` |
+| `frontend/src/components/wordBank/FamiliesView.tsx`, `RhymesWithView.tsx` | Rhyme views (`RhymesWithView`: Rhyme / Prefix switch, `match` prop titles it, spelling highlight) | default, `WordChips` |
 | `frontend/src/components/wordBank/RelatedTab.tsx`, `RelatedView.tsx` | Related search | default, `WARMING_MESSAGE`, `UNAVAILABLE_MESSAGE` |
 | `frontend/src/components/wordBank/DraftModal.tsx`, `DraftView.tsx` | Draft editor | default |
 | `frontend/src/components/wordBank/WordBankToast.tsx` | Notice toast | default, `WordBankToastView`, `NOTICE_MS` |
