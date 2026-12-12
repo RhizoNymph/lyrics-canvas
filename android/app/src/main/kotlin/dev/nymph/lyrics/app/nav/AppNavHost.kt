@@ -35,6 +35,11 @@ import dev.nymph.lyrics.app.canvas.canvasViewModel
 import dev.nymph.lyrics.app.canvaslist.CanvasListScreen
 import dev.nymph.lyrics.app.di.AppContainer
 import dev.nymph.lyrics.app.editor.GridEditorRoute
+import dev.nymph.lyrics.app.editor.map.PatternSheetHost
+import dev.nymph.lyrics.app.editor.map.ui.EditorRhymeSheet
+import dev.nymph.lyrics.app.rhyme.patternViewModel
+import dev.nymph.lyrics.app.rhyme.rhymeViewModel
+import dev.nymph.lyrics.app.rhyme.ui.patternSeed
 import dev.nymph.lyrics.app.session.SessionState
 import dev.nymph.lyrics.app.tags.tagsViewModel
 import dev.nymph.lyrics.app.tags.ui.TagPickerSheet
@@ -174,6 +179,10 @@ private fun EditorDestination(container: AppContainer, nav: NavHostController, e
     }
     val quickAdd = wordBankQuickAdd(container, canvasEntry)
     QuickAddToasts(quickAdd)
+    // The rhyme map opens the canvas entry's rhyme sheet in pattern mode over the editor.
+    val rhymeVm = rhymeViewModel(container, canvas, canvasEntry)
+    val patternVm = patternViewModel(container, canvas, canvasEntry)
+    val patternHost = remember(patternVm, rhymeVm) { PatternSheetHost(patternVm) { rhymeVm.state.value.patternSeed() } }
     GridEditorRoute(
         container = container,
         snippet = snippet,
@@ -187,6 +196,8 @@ private fun EditorDestination(container: AppContainer, nav: NavHostController, e
         extraTopBarActions = { TextButton(onClick = { tags.openPicker(setOf(snippet.id)) }) { Text("Tags") } },
         onCheckTranscript = { id -> nav.navigate(CheckTranscriptRoute(snippet.id.value, id.value)) },
         onOpenCanvas = { id -> if (nav.currentBackStackEntry?.id == entry.id) nav.navigate(CanvasRoute(id.value)) },
+        patternHost = patternHost,
     )
+    EditorRhymeSheet(patternHost, rhymeVm, patternVm, tagsState, onAddToBank = quickAdd::add)
     TagPickerSheet(tagsState, tags)
 }

@@ -7,6 +7,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,7 +24,23 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.nymph.lyrics.app.di.AppContainer
 import dev.nymph.lyrics.app.editor.ui.AlsoOnLine
 import dev.nymph.lyrics.app.editor.ui.GridEditorScreen
+import dev.nymph.lyrics.app.editor.map.MapEffect
+import dev.nymph.lyrics.app.editor.map.MapPatternHost
+import dev.nymph.lyrics.app.editor.map.RhymeMapViewModel
+import dev.nymph.lyrics.app.editor.map.mapRangeProblemText
+import dev.nymph.lyrics.app.editor.map.ui.MapControlStrip
+import dev.nymph.lyrics.app.editor.map.ui.MapStripActions
+import dev.nymph.lyrics.app.editor.ui.EditorMapOverlay
 import dev.nymph.lyrics.app.editor.ui.LocalAddToWordBank
+import dev.nymph.lyrics.app.editor.ui.LocalRhymesInLines
+import dev.nymph.lyrics.app.rhyme.pattern.rangeProblemText
+import dev.nymph.lyrics.logic.rhyme.map.MapEdge
+import dev.nymph.lyrics.logic.rhyme.map.MapOverlayState
+import dev.nymph.lyrics.logic.rhyme.map.MapStrength
+import dev.nymph.lyrics.logic.rhyme.map.MapTarget
+import dev.nymph.lyrics.logic.rhyme.map.mapRowMarks
+import dev.nymph.lyrics.model.MatchKind
+import dev.nymph.lyrics.model.PrefixMode
 import dev.nymph.lyrics.app.score.tools.ScoreDraftSheet
 import dev.nymph.lyrics.app.score.tools.ScoreExportMenu
 import dev.nymph.lyrics.app.ui.userMessage
@@ -64,6 +81,8 @@ fun GridEditorRoute(
     onCheckTranscript: (RecordingId) -> Unit = {},
     /** Opens another canvas from the "Also on: …" line; null leaves the names as plain text. */
     onOpenCanvas: ((CanvasId) -> Unit)? = null,
+    /** The rhyme sheet's pattern mode for the rhyme map (2+ lines, "Use as slot"); null maps without it. */
+    patternHost: MapPatternHost? = null,
 ) {
     // One ViewModel per visit: survives rotation (saveable key), fresh when the editor is reopened,
     // even if the host keeps one ViewModelStore across visits.
@@ -81,7 +100,11 @@ fun GridEditorRoute(
             container.recordingUpdates.updates,
         )
     }
+    val mapVm = viewModel(key = "rhyme-map-${snippet.id.value}-$visit") {
+        RhymeMapViewModel(MapTarget(snippet.canvasId, snippet.id), container.rhymeMap, flush = viewModel::flushPendingEdits)
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val mapState by mapVm.state.collectAsStateWithLifecycle()
     val recordingsState by recordings.state.collectAsStateWithLifecycle()
     val currentOnSaved by rememberUpdatedState(onSaved)
     val currentOnChanged by rememberUpdatedState(onSnippetChanged)
@@ -101,6 +124,54 @@ fun GridEditorRoute(
         }
     }
     LaunchedEffect(recordings) { recordings.messages.collect { snackbar.showSnackbar(it) } }
+
+    // ---- Rhyme map ----
+    val showMessage: (String) -> Unit = { message -> scope.launch { snackbar.showSnackbar(message) } }
+    LaunchedEffect(mapVm) {
+        mapVm.effects.collect { effect ->
+            when (effect) {
+                is MapEffect.Saved -> currentOnChanged(effect.snippet)
+                is MapEffect.OpenPattern -> patternHost?.openPattern(snippet.id, effect.range)?.let { showMessage(rangeProblemText(it)) }
+            }
+        }
+    }
+    val mapOpen = mapState is MapOverlayState.Open
+    // Edits re-run an open map (debounced in the ViewModel); closing it ends the pattern it opened.
+    LaunchedEffect(mapOpen, state.rows.gridData) { if (mapOpen) mapVm.edited(state.rowLines.filterNotNull()) }
+    LaunchedEffect(mapOpen) { if (!mapOpen) patternHost?.release() }
+    DisposableEffect(patternHost) { onDispose { patternHost?.release() } }
+    val openMapOnRow: (Int) -> Unit = { row ->
+        mapVm.openRows(viewModel.state.value.rowLines, row, row)?.let { showMessage(mapRangeProblemText(it)) }
+    }
+    val stripActions = remember(mapVm, patternHost) {
+        object : MapStripActions {
+            override fun close() = mapVm.close()
+
+            override fun setMatch(match: MatchKind) = mapVm.setMatch(match)
+
+            override fun setPrefixMode(mode: PrefixMode) = mapVm.setPrefixMode(mode)
+
+            override fun setStrength(strength: MapStrength) = mapVm.setStrength(strength)
+
+            override fun focus(groupId: String) = mapVm.focus(groupId)
+
+            override fun moveEdge(edge: MapEdge, delta: Int) {
+                mapVm.moveEdge(edge, delta, viewModel.state.value.rowLines.filterNotNull())?.let { showMessage(mapRangeProblemText(it)) }
+            }
+
+            override fun useAsSlot(groupId: String) {
+                mapVm.useAsSlot(groupId, patternHost?.board(snippet.id))?.let { edit -> patternHost?.addSlot(edit) }
+            }
+        }
+    }
+    val openMap = mapState as? MapOverlayState.Open
+    val rowMarks = remember(openMap?.response, openMap?.focused, state.rowLines) { mapRowMarks(openMap?.response, state.rowLines, openMap?.focused) }
+    val mapOverlay = EditorMapOverlay(
+        open = openMap != null,
+        marksFor = { row -> rowMarks.getOrNull(row).orEmpty() },
+        strip = { if (openMap != null) MapControlStrip(openMap, state.rowLines, stripActions) },
+        onClose = mapVm::close,
+    )
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { recordings.stopPlayback() }
 
     val record: () -> Unit = {
@@ -120,7 +191,7 @@ fun GridEditorRoute(
         }
     }
 
-    CompositionLocalProvider(LocalAddToWordBank provides onAddToWordBank) {
+    CompositionLocalProvider(LocalAddToWordBank provides onAddToWordBank, LocalRhymesInLines provides openMapOnRow) {
         GridEditorScreen(
             state = state,
             actions = viewModel,
@@ -147,6 +218,7 @@ fun GridEditorRoute(
                 )
             },
             onDraftProblemShown = viewModel::acknowledgeDraftProblem,
+            mapOverlay = mapOverlay,
             bottomPanel = {
                 RecordingsSection(recordingsState, recordings, onCheckTranscript = { recording ->
                     recordings.stopPlayback()

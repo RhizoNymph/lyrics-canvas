@@ -26,6 +26,7 @@ import dev.nymph.lyrics.logic.rhyme.pattern.PatternPlan
 import dev.nymph.lyrics.logic.rhyme.pattern.PatternRange
 import dev.nymph.lyrics.logic.rhyme.pattern.PatternTarget
 import dev.nymph.lyrics.logic.rhyme.pattern.RangeCheck
+import dev.nymph.lyrics.logic.rhyme.pattern.RangeProblem
 import dev.nymph.lyrics.logic.rhyme.pattern.SlotBoard
 import dev.nymph.lyrics.logic.rhyme.pattern.SlotEdit
 import dev.nymph.lyrics.logic.rhyme.pattern.SlotEditResult
@@ -41,6 +42,7 @@ import dev.nymph.lyrics.logic.rhyme.pattern.lastLinesRange
 import dev.nymph.lyrics.logic.rhyme.pattern.lineMatchRequest
 import dev.nymph.lyrics.logic.rhyme.pattern.makeSnippetRequest
 import dev.nymph.lyrics.logic.rhyme.pattern.pickLine
+import dev.nymph.lyrics.logic.rhyme.pattern.patternRange
 import dev.nymph.lyrics.logic.rhyme.pattern.planPatternSuggest
 import dev.nymph.lyrics.logic.rhyme.pattern.toPatternError
 import dev.nymph.lyrics.logic.rhyme.pattern.toggleLinePick
@@ -141,6 +143,22 @@ class PatternViewModel(
         when (val check = lastLinesRange(snippet, lastLinesFor(snippet))) {
             is RangeCheck.Ok -> enter(snippet, check.range, seed)
             is RangeCheck.Invalid -> ui.update { it.copy(linePickProblem = check.problem) }
+        }
+    }
+
+    /**
+     * The editor's rhyme map: pattern mode on lines `[start, end)` of [snippetId] (null when it is
+     * on, the problem otherwise). A session already on that range is kept, edits and all.
+     */
+    fun enterRange(snippetId: SnippetId, start: Int, end: Int, seed: PatternSeed): RangeProblem? {
+        val view = port.currentRhymeView() ?: return RangeProblem.OUTSIDE_SNIPPET
+        val snippet = view.snippets[snippetId] ?: return RangeProblem.OUTSIDE_SNIPPET
+        return when (val check = patternRange(snippet, start, end - 1)) {
+            is RangeCheck.Invalid -> check.problem
+            is RangeCheck.Ok -> {
+                if (ui.value.session?.target != PatternTarget(view.canvasId, snippetId, check.range)) enter(snippet, check.range, seed)
+                null
+            }
         }
     }
 

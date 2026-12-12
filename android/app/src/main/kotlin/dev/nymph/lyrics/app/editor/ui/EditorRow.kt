@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import dev.nymph.lyrics.app.editor.CellSelection
 import dev.nymph.lyrics.app.editor.GridEditorActions
 import dev.nymph.lyrics.logic.editor.CaretRequest
+import dev.nymph.lyrics.logic.rhyme.map.CellMark
 import dev.nymph.lyrics.model.GridLine
 
 /** Per-row facts the screen derives from [dev.nymph.lyrics.app.editor.EditorUiState]. */
@@ -47,6 +48,8 @@ internal data class RowModel(
     val canRemoveRests: Boolean,
     val canMoveUp: Boolean,
     val canMoveDown: Boolean,
+    /** The rhyme map's coloured cells of this row; empty while the overlay is off. */
+    val mapMarks: Map<Int, CellMark> = emptyMap(),
 )
 
 /**
@@ -94,6 +97,7 @@ internal fun EditorRow(
                     onDrop = actions::dropSelectionAt,
                     onResize = actions::resizeSelection,
                     modifier = Modifier.weight(1f),
+                    marks = model.mapMarks,
                 )
             } else {
                 Box(
@@ -144,6 +148,7 @@ internal fun EditorRow(
                 onTextChange = { actions.typeLine(row, it) },
                 onSplit = { text, caret -> actions.splitRow(row, text, caret) },
                 onBackspaceAtStart = { actions.backspaceAtStart(row) },
+                onRhymesInLine = LocalRhymesInLines.current?.let { open -> { open(row) } },
                 modifier = Modifier.padding(start = EditorDimens.RowControl, end = 8.dp, bottom = 4.dp),
             )
         }
@@ -170,6 +175,13 @@ private fun RowMenu(model: RowModel, actions: GridEditorActions) {
                 enabled = model.canMoveDown,
                 onClick = { open = false; actions.moveRow(row, 1) },
             )
+            LocalRhymesInLines.current?.let { rhymes ->
+                DropdownMenuItem(
+                    text = { Text("Rhymes in this line") },
+                    enabled = model.line != null,
+                    onClick = { open = false; rhymes(row) },
+                )
+            }
             DropdownMenuItem(text = { Text("Insert line below") }, onClick = { open = false; actions.insertRowAfter(row) })
             DropdownMenuItem(text = { Text("Delete line") }, onClick = { open = false; actions.deleteRow(row) })
         }

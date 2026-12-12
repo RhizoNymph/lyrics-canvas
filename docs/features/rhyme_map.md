@@ -304,6 +304,13 @@ Wire types (spec branch): TS in `frontend/src/types/` and Kotlin in
   Disabled for 1-line groups.
 - The overlay closes on Esc / close / a text edit; while open, edits re-run it debounced (600 ms).
   Overlay state lives in its own store / view-model, not in the snippet.
+- **Android** (`feat/android-editor-rhyme-map`, [android_rhyme_map.md](./android_rhyme_map.md)): the
+  editor edits one row at a time, so the action sits in the line field's selection toolbar (and each
+  row's ⋮ menu) and maps that line; the strip's line steppers grow or shrink the range. Edits do not
+  close the overlay (back / × do); they re-run it after 600 ms. Every map request first saves the
+  editor's pending edits (the route maps the saved snippet). "Use as slot" goes through a new
+  `SlotEdit.NewSlotFrom` case of the slot reducer (whole spans, one per line). The rhyme sheet opens
+  over the editor with the canvas entry's pattern ViewModel.
 
 ### Prefix and sets UI
 
@@ -363,7 +370,19 @@ Phase 2 (planned): `backend/app/services/phonetics/{front_index.py, spelling_ind
 `backend/app/services/rhyme_map_service.py`, endpoint in `backend/app/api/nlp.py`,
 `backend/app/services/rhyme_pattern/sets.py`, prefix handling in `rhyme_suggest_service.py`,
 `rhyme_pattern/suggest.py`, `rhyme_pattern_service.py`, `word_bank/rhymes`; web API client, map store,
-overlay, sidebar switch, sets list; Android repository, map view-model, overlay, sheet switch, sets list.
+overlay, sidebar switch, sets list; Android sheet switch, sets list.
+
+Android editor entry (`feat/android-editor-rhyme-map`, details in
+[android_rhyme_map.md](./android_rhyme_map.md)):
+
+| File | Role / key exports |
+|---|---|
+| `android/core/logic/.../logic/rhyme/map/` | `MapRange`, `MapOptions` / `MapStrength`, `MapError` / `MapFailure`, `reduceMap` overlay reducer, `mapCellMarks` / `mapRowMarks` cell mapping, `planUseAsSlot` |
+| `android/core/logic/.../logic/rhyme/pattern/SlotEdit.kt` | `SlotEdit.NewSlotFrom` |
+| `android/core/data/.../repository/RhymeMapRepository.kt` | `RhymeMapRepository`, `HttpRhymeMapRepository` |
+| `android/core/sync/.../repo/GatedRhymeMapRepository.kt` | server-only gate |
+| `android/app/.../editor/map/` | `RhymeMapViewModel`, `PatternSheetHost`, messages, `MapControlStrip`, `EditorRhymeSheet`, `Modifier.mapMark` |
+| `android/app/.../ui/theme/MapPalette.kt` | 24 colours, dark and light sets |
 
 ## Invariants
 

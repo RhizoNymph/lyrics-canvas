@@ -33,6 +33,7 @@ import dev.nymph.lyrics.logic.editor.CaretRequest
 private fun LineFieldState.toValue(): TextFieldValue = TextFieldValue(raw, TextRange(selectionStart, selectionEnd))
 
 private const val ADD_TO_WORD_BANK_KEY = "add-to-word-bank"
+private const val RHYMES_IN_LINES_KEY = "rhymes-in-these-lines"
 
 private fun TextFieldValue.toField(): LineFieldState = LineFieldState(text, selection.min, selection.max)
 
@@ -54,6 +55,8 @@ internal fun ActiveLineField(
     onSplit: (text: String, caret: Int) -> Unit,
     onBackspaceAtStart: () -> Unit,
     modifier: Modifier = Modifier,
+    /** "Rhymes in these lines" on a selection (the whole line counts); null hides it. */
+    onRhymesInLine: (() -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
     val addToWordBank = LocalAddToWordBank.current
@@ -90,16 +93,24 @@ internal fun ActiveLineField(
                 .fillMaxWidth()
                 .focusRequester(focus)
                 .then(
-                    if (addToWordBank == null) {
+                    if (addToWordBank == null && onRhymesInLine == null) {
                         Modifier
                     } else {
-                        // The selection toolbar's "Add to word bank" (only with a non-blank selection).
+                        // The selection toolbar's "Add to word bank" and "Rhymes in these lines" (only with a non-blank selection).
                         Modifier.appendTextContextMenuComponents {
                             val selected = selectedText(value.text, value.selection) ?: return@appendTextContextMenuComponents
                             separator()
-                            item(key = ADD_TO_WORD_BANK_KEY, label = "Add to word bank") {
-                                addToWordBank(selected)
-                                close()
+                            if (addToWordBank != null) {
+                                item(key = ADD_TO_WORD_BANK_KEY, label = "Add to word bank") {
+                                    addToWordBank(selected)
+                                    close()
+                                }
+                            }
+                            if (onRhymesInLine != null) {
+                                item(key = RHYMES_IN_LINES_KEY, label = "Rhymes in these lines") {
+                                    onRhymesInLine()
+                                    close()
+                                }
                             }
                         }
                     },

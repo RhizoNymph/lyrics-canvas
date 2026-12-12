@@ -64,6 +64,8 @@ import dev.nymph.lyrics.app.di.AppContainer
 import dev.nymph.lyrics.app.di.ProcessScope
 import dev.nymph.lyrics.app.rhyme.RhymeViewModel
 import dev.nymph.lyrics.app.rhyme.pattern.PatternViewModel
+import dev.nymph.lyrics.app.rhyme.patternViewModel
+import dev.nymph.lyrics.app.rhyme.rhymeViewModel
 import dev.nymph.lyrics.app.rhyme.ui.RhymeSidebar
 import dev.nymph.lyrics.app.tags.tagsViewModel
 import dev.nymph.lyrics.app.tags.ui.FilterBar
@@ -126,8 +128,8 @@ fun CanvasScreen(
     val rename by vm.rename.collectAsStateWithLifecycle()
     val quickAdd = wordBankQuickAdd(container)
     QuickAddToasts(quickAdd)
-    val rhymeVm: RhymeViewModel = viewModel { RhymeViewModel(vm, container.nlp, container.snippets, orders = container.rhymeOrders, rhythm = container.rhythmFit) }
-    val patternVm: PatternViewModel = viewModel { PatternViewModel(vm, container.rhymePatterns, container.snippets, orders = container.rhymeOrders) }
+    val rhymeVm: RhymeViewModel = rhymeViewModel(container, vm)
+    val patternVm: PatternViewModel = patternViewModel(container, vm)
     val pattern by patternVm.state.collectAsStateWithLifecycle()
     val tagsVm = tagsViewModel(container, canvasId, vm)
     val state by vm.state.collectAsStateWithLifecycle()

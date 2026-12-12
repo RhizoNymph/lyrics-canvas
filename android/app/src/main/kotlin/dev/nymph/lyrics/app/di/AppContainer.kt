@@ -30,7 +30,10 @@ import dev.nymph.lyrics.app.canvaslist.CanvasUpdates
 import dev.nymph.lyrics.data.repository.NlpRepository
 import dev.nymph.lyrics.data.repository.HttpRhymePatternRepository
 import dev.nymph.lyrics.data.repository.RhymePatternRepository
+import dev.nymph.lyrics.data.repository.HttpRhymeMapRepository
+import dev.nymph.lyrics.data.repository.RhymeMapRepository
 import dev.nymph.lyrics.sync.repo.GatedRhymePatternRepository
+import dev.nymph.lyrics.sync.repo.GatedRhymeMapRepository
 import dev.nymph.lyrics.data.repository.SnippetRepository
 import dev.nymph.lyrics.data.repository.HttpTagPresetRepository
 import dev.nymph.lyrics.data.repository.TagPresetRepository
@@ -129,6 +132,9 @@ class AppContainer(
 
     /** Rhyme patterns across lines; server-only like rhyme-suggest. */
     val rhymePatterns: RhymePatternRepository = GatedRhymePatternRepository(HttpRhymePatternRepository(api), sync.gate)
+
+    /** The editor's rhyme map; server-only like rhyme patterns. */
+    val rhymeMap: RhymeMapRepository = GatedRhymeMapRepository(HttpRhymeMapRepository(api), sync.gate)
     val tags: TagRepository = LocalTagRepository(sync.local, sync.edits)
 
     /** Read from the copy; saved online only. */

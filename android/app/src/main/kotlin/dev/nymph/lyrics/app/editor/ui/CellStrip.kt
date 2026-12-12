@@ -55,6 +55,8 @@ import dev.nymph.lyrics.app.editor.cellIndexClamped
 import dev.nymph.lyrics.app.editor.dropGapAt
 import dev.nymph.lyrics.app.editor.edgeAutoScrollDelta
 import dev.nymph.lyrics.app.editor.handleAt
+import dev.nymph.lyrics.app.editor.map.ui.mapMark
+import dev.nymph.lyrics.logic.rhyme.map.CellMark
 import dev.nymph.lyrics.model.GridCell
 import kotlin.math.roundToInt
 
@@ -90,6 +92,8 @@ internal fun CellStrip(
     onDrop: (Int) -> Unit,
     onResize: (SelectionEdge, Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** The rhyme map's coloured cells (cell index -> mark); empty when the overlay is off. */
+    marks: Map<Int, CellMark> = emptyMap(),
 ) {
     val scroll = rememberScrollState()
     val density = LocalDensity.current
@@ -193,7 +197,7 @@ internal fun CellStrip(
                         } else {
                             Modifier
                         }
-                        Cell(cell, selected = selection != null && col in selection, dragging = dragging, modifier = measure)
+                        Cell(cell, selected = selection != null && col in selection, dragging = dragging, mark = marks[col], modifier = measure)
                     }
                     if (showTrailingCell) {
                         Box(
@@ -238,7 +242,7 @@ private fun SelectionHandle(centerX: Float, top: Float) {
 }
 
 @Composable
-private fun Cell(cell: GridCell, selected: Boolean, dragging: Boolean, modifier: Modifier = Modifier) {
+private fun Cell(cell: GridCell, selected: Boolean, dragging: Boolean, mark: CellMark?, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val stressed = (cell.stress ?: 0) > 0
     val background = when {
@@ -249,6 +253,7 @@ private fun Cell(cell: GridCell, selected: Boolean, dragging: Boolean, modifier:
     Box(
         modifier
             .size(EditorDimens.CellWidth, EditorDimens.CellHeight)
+            .then(if (mark != null) Modifier.mapMark(mark, colors.surface) else Modifier)
             .background(background)
             .border(0.5.dp, colors.outlineVariant)
             .padding(horizontal = 4.dp),

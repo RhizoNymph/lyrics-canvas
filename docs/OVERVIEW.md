@@ -191,6 +191,14 @@ picks build a tuple ("Make snippet", "Add picks to word bank"), and a Whole line
 lines that already hit 2+ slots. Server-only ("Needs connection" offline). See
 [android_rhyme_patterns.md](./features/android_rhyme_patterns.md).
 
+In the Android grid editor, "Rhymes in these lines" (line field selection toolbar, row ⋮ menu) turns on
+the rhyme map overlay: the syllable cells that rhyme or share a prefix are coloured by group (24
+theme-aware colours), a compact strip holds the line steppers, Rhyme | Prefix, Sound | Spelling,
+strength and the group chips (tap = highlight and list members; "Use as slot" for groups on 2+ lines
+adds a pattern slot through the slot reducer). With 2+ lines the rhyme sheet opens over the editor in
+pattern mode on the same lines. Each request saves pending edits first; edits re-run it after 600 ms;
+offline it says it needs connection. See [android_rhyme_map.md](./features/android_rhyme_map.md).
+
 ### Rhyme Order (Android)
 The rhyme sheet, the pattern slot columns and the word bank's Rhymes with view share an order toggle,
 "Rhyme" / "Rhyme, then meaning", remembered per device. Meaning order sends `order: "meaning"`; the
@@ -278,6 +286,7 @@ the user's approval before applying. See [agent_skill.md](./features/agent_skill
 | [Android Score Editor](./features/android_score_editor.md) | Musical mode on Android: Kotlin port of the score algorithms (vectors), score / score_view offline (store, outbox, snapshot, "Cadence changed" review), local save flow, Grid / Staff toggle, touch staff editor, meter / tempo / pickup / snap, Make score from grid, Remove score, AudioTrack playback, compact staff on cards and rows |
 | [Android Score Tools](./features/android_score_tools.md) | Musical mode on Android, server side: score draft sheet (from grid / from a take, estimate and counts), MIDI / MusicXML export via share sheet or SAF save, rhyme sheet "Fit rhythm" switch (per device, reason when unavailable, ♩NN% per row) |
 | [Android Rhyme Patterns](./features/android_rhyme_patterns.md) | Android rhyme-sheet pattern mode: line-range picking, detected and edited slots (pure reducer), one paged list per slot, tuple tray, whole-line matches |
+| [Android Rhyme Map](./features/android_rhyme_map.md) | Android editor "Rhymes in these lines": gated rhyme-map repository, pure overlay reducer, syllable-cell colouring (24 colours, dark and light), control strip (match, prefix mode, strength, group chips), pattern sheet over the editor, "Use as slot" through the slot reducer, 600 ms re-run on edits |
 | [Android Word Bank](./features/android_word_bank.md) | Android word bank screen (add, filter, select, rename, delete, tag), rhyme families / rhymes-with, related words, snippet drafts; "+ bank" on rhyme candidates and editor selections |
 | [Helm Deployment](./features/helm_deployment.md) | Kubernetes chart (`deploy/helm/lyrics-canvas`), production frontend image, migrations, secrets, ingress |
 | [PostgreSQL Backup](./features/postgres_backup.md) | Nightly `pg_dump` CronJob (`backup.*`) to a hostPath or PVC, homelab dumps on node1, laptop rsync pull timer (`deploy/homelab/backup`), restore procedure |
@@ -1016,6 +1025,19 @@ Features Index:
       - android/app/src/main/kotlin/dev/nymph/lyrics/app/rhyme/ui/RhymeSidebar.kt
     depends_on: [rhyme_patterns, rhyme_view, android_app, android_offline_sync, android_tag_expressions, android_word_bank]
     doc: docs/features/android_rhyme_patterns.md
+  android_rhyme_map:
+    description: Android editor entry of the rhyme map (feat/android-editor-rhyme-map). "Rhymes in these lines" in the line field's selection toolbar (beside "Add to word bank") and "Rhymes in this line" in the row menu map that line (a partial selection counts the whole line; blank rows have no grid line, so rows map to the server's grid line indexes); the strip's steppers grow or shrink the range to 1..16 lines. RhymeMapViewModel runs the pure reduceMap reducer (Closed / Open with Loading(previous) / Ready / Unavailable / Failed, a growing generation that drops stale answers, options kept across close); every request first saves the editor's pending edits (flushPendingEdits, Saved effect to the canvas) then POSTs /api/nlp/rhyme-map through GatedRhymeMapRepository (NeedsConnection -> unavailable state). Cells are coloured per group (mapCellMarks by cell_index while the editor line matches the mapped one, else by word and syllable; MapPalette 24 colours with dark and light sets, tint + underline, focused group emphasised). Strip - Rhyme | Prefix, Sound | Spelling, Near / Strong / Perfect (0.75 / 0.85 / 0.95), group chips, member list, "Use as slot" (last member per line, 2+ lines, SlotEdit.NewSlotFrom pre-checked by applySlotEdit; refusals shown). 2+ lines open the rhyme sheet over the editor in pattern mode (PatternViewModel.enterRange via PatternSheetHost and EditorRhymeSheet; canvas-entry ViewModels shared through rhymeViewModel / patternViewModel). Back or x closes (ending the pattern session the map started); edits re-run after 600 ms (debounced conflated channel).
+    entry_points:
+      - android/core/logic/src/main/kotlin/dev/nymph/lyrics/logic/rhyme/map/
+      - android/core/logic/src/main/kotlin/dev/nymph/lyrics/logic/rhyme/pattern/SlotEdit.kt (NewSlotFrom)
+      - android/core/data/src/main/kotlin/dev/nymph/lyrics/data/repository/RhymeMapRepository.kt
+      - android/core/sync/src/main/kotlin/dev/nymph/lyrics/sync/repo/GatedRhymeMapRepository.kt
+      - android/app/src/main/kotlin/dev/nymph/lyrics/app/editor/map/
+      - android/app/src/main/kotlin/dev/nymph/lyrics/app/ui/theme/MapPalette.kt
+      - android/app/src/main/kotlin/dev/nymph/lyrics/app/editor/GridEditorRoute.kt
+      - android/app/src/main/kotlin/dev/nymph/lyrics/app/nav/AppNavHost.kt (EditorDestination)
+    depends_on: [rhyme_map, android_rhyme_patterns, android_word_bank, android_offline_sync, android_app]
+    doc: docs/features/android_rhyme_map.md
   android_rhyme_meaning_order:
     description: Android client of the rhyme order "Rhyme, then meaning". One per-device choice (DataStore rhyme_order, default rhyme) shown as an Order chip pair in the rhyme sheet controls, above the pattern slot columns and in the word bank Rhymes with view; a change refetches each shown list from its first page. Meaning sends order "meaning" on rhyme-suggest, rhyme-pattern/suggest and word-bank/rhymes (rhyme sends no field; later pages keep the order). With order_applied meaning the lists show band headers (Perfect / Strong / Near / Loose from each row's band, fallback from score with the edges in RhymeOrder.kt) where the band changes and a muted ≈NN% similarity per row; meaning asked but rhyme applied shows "Meaning order unavailable" and no headers. Line matches are never banded.
     entry_points:
