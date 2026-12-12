@@ -16,6 +16,9 @@ import { currentRhymeOrder } from './rhymeOrderStore';
 import { RHYTHM_OFF, rhythmEligible, rhythmFitField, rhythmFitting } from '@/lib/rhyme/rhythmFit';
 import type { RhythmFitting } from '@/lib/rhyme/rhythmFit';
 import { currentRhythmFit } from './rhymeRhythmFitStore';
+import { currentMatch } from './rhymeMatchStore';
+import { DEFAULT_MATCH_SETTING, appliedMatch, isPrefix, matchFields } from '@/lib/rhyme/match';
+import type { MatchSetting } from '@/lib/rhyme/match';
 import type {
   AnchorRange,
   RhymeK,
@@ -61,6 +64,8 @@ export interface RhymeState {
   ordering: ResultOrdering;
   /** Rhythm fit of the loaded candidates (asked, applied, why not); "More" pages keep asking the same. */
   rhythm: RhythmFitting;
+  /** Match (Rhyme | Prefix) the server applied to the loaded candidates; "More" pages keep asking the same. */
+  matching: MatchSetting;
   /** Materializations made per anchor snippet id this session (drives the row step-down). */
   materializeCounts: Map<string, number>;
   /** Canvas element size, for the viewport-centre fallback when materializing without a single anchor. */
@@ -107,6 +112,7 @@ function cleared() {
     dismissed: new Set<string>(),
     ordering: RHYME_ORDERING,
     rhythm: RHYTHM_OFF,
+    matching: DEFAULT_MATCH_SETTING,
     materializeCounts: new Map<string, number>(),
     loading: false,
     error: null,
@@ -187,6 +193,7 @@ export const useRhymeStore = create<RhymeState>((set, get) => {
     offset: number,
     order: RhymeOrder,
     rhythmOn: boolean,
+    match: MatchSetting,
   ): { request: RhymeSuggestRequest; slot: Slot | null; rhythmRequested: boolean } | RhymeError | null => {
     const state = get();
     const canvas = useCanvasStore.getState();
@@ -203,6 +210,8 @@ export const useRhymeStore = create<RhymeState>((set, get) => {
 
     const anchorSnips = anchorSnippets(canvas.selectedSnippetIds, canvas.snippets, excluded);
     const slot = state.slotMode === 'from-selection' ? slotFromFirstAnchor(anchorSnips, ranges) : state.slot;
+    // The server ignores rhythm fit in prefix mode; not asking keeps the "unavailable" note away.
+    const rhythm = rhythmOn && !isPrefix(match);
     return {
       request: {
         canvas_id: canvas.canvasId,
@@ -220,10 +229,11 @@ export const useRhymeStore = create<RhymeState>((set, get) => {
         dialect: null,
         ...(tagFilter.expr !== null ? { tag_filter: format(tagFilter.expr) } : {}),
         ...orderField(order),
-        ...rhythmFitField(rhythmOn, anchors),
+        ...rhythmFitField(rhythm, anchors),
+        ...matchFields(match),
       },
       slot,
-      rhythmRequested: rhythmOn && rhythmEligible(anchors),
+      rhythmRequested: rhythm && rhythmEligible(anchors),
     };
   };
 
@@ -284,15 +294,15 @@ export const useRhymeStore = create<RhymeState>((set, get) => {
 
     runQuery: async () => {
       const order = currentRhymeOrder();
-      const built = buildRequest(0, order, currentRhythmFit());
+      const built = buildRequest(0, order, currentRhythmFit(), currentMatch());
       const seq = ++querySeq;
       if (built instanceof RhymeError) {
-        set({ anchors: [], candidates: [], total: 0, offset: 0, ordering: RHYME_ORDERING, rhythm: RHYTHM_OFF, loading: false, error: built });
+        set({ anchors: [], candidates: [], total: 0, offset: 0, ordering: RHYME_ORDERING, rhythm: RHYTHM_OFF, matching: DEFAULT_MATCH_SETTING, loading: false, error: built });
         return;
       }
       if (!built) {
         if (get().active) {
-          set({ anchors: [], candidates: [], total: 0, offset: 0, ordering: RHYME_ORDERING, rhythm: RHYTHM_OFF, loading: false, error: null });
+          set({ anchors: [], candidates: [], total: 0, offset: 0, ordering: RHYME_ORDERING, rhythm: RHYTHM_OFF, matching: DEFAULT_MATCH_SETTING, loading: false, error: null });
         }
         return;
       }
@@ -308,6 +318,7 @@ export const useRhymeStore = create<RhymeState>((set, get) => {
           offset: 0,
           ordering: resultOrdering(order, res.data.order_applied),
           rhythm: rhythmFitting(built.rhythmRequested, res.data),
+          matching: appliedMatch(res.data),
           loading: false,
           error: null,
         });
@@ -321,7 +332,7 @@ export const useRhymeStore = create<RhymeState>((set, get) => {
       const state = get();
       const nextOffset = state.offset + RHYME_PAGE_SIZE;
       if (state.loading || nextOffset >= state.total) return;
-      const built = buildRequest(nextOffset, state.ordering.requested, state.rhythm.requested);
+      const built = buildRequest(nextOffset, state.ordering.requested, state.rhythm.requested, state.matching);
       if (!built || built instanceof RhymeError) return;
       const seq = ++querySeq;
       set({ loading: true, error: null });

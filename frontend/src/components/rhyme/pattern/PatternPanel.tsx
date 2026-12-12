@@ -16,6 +16,9 @@ import TupleTray from './TupleTray';
 import LineMatchList from './LineMatchList';
 import PatternControls, { DetectThreshold } from './PatternControls';
 import RhymeOrderToggle from '../order/RhymeOrderToggle';
+import MatchSwitch from '../match/MatchSwitch';
+import SetsList from './SetsList';
+import { isPrefix } from '@/lib/rhyme/match';
 import { OrderNote } from '../order/orderParts';
 import { presentationOf } from '@/lib/rhyme/order';
 import { errorStyle, mutedStyle } from '../sidebarStyles';
@@ -42,6 +45,9 @@ export type PanelActions = Pick<
   'edit' | 'togglePick' | 'dismiss' | 'loadMoreSlot' | 'loadMoreLines' | 'makeSnippet' | 'addPicksToBank' | 'clearPicks' | 'materializeLine' | 'exit' | 'reset'
 >;
 
+/** The ranked-set actions (the store in the app). Optional so callers without sets keep working. */
+export type SetActions = Pick<RhymePatternState, 'applySet' | 'addSetToBank'>;
+
 interface ReadyProps {
   view: ReadyView;
   suggest: SuggestStatus;
@@ -49,9 +55,10 @@ interface ReadyProps {
   notice: string | null;
   actionError: PatternError | null;
   actions: PanelActions;
+  setActions?: SetActions;
 }
 
-function ReadyBody({ view, suggest, paging, notice, actionError, actions }: ReadyProps) {
+function ReadyBody({ view, suggest, paging, notice, actionError, actions, setActions }: ReadyProps) {
   const [picked, setPicked] = useState<PickedWord | null>(null);
 
   const views = useMemo(() => slotViews(view.edit, knownSlots(view)), [view]);
@@ -62,6 +69,8 @@ function ReadyBody({ view, suggest, paging, notice, actionError, actions }: Read
   const empty = patternEmptyMessage(views, suggest);
   const results = view.results;
   const presentation = results === null ? 'plain' : presentationOf(results.ordering);
+  // Prefix columns have no whole-line matches; label and list follow what the server applied.
+  const prefix = results !== null && isPrefix(results.match);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -86,13 +95,25 @@ function ReadyBody({ view, suggest, paging, notice, actionError, actions }: Read
       {actionError !== null && <div style={errorStyle}>{describePatternError(actionError)}</div>}
       {onViews.length > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <MatchSwitch />
           <RhymeOrderToggle />
           {suggest.kind === 'done' && <OrderNote presentation={presentation} />}
         </div>
       )}
+      {onViews.length > 0 && suggest.kind !== 'idle' && setActions !== undefined && (
+        <SetsList
+          sets={results?.sets ?? []}
+          slots={onViews}
+          picks={view.picks}
+          loading={suggest.kind === 'loading'}
+          onApply={setActions.applySet}
+          onAddToBank={(set) => void setActions.addSetToBank(set)}
+        />
+      )}
       {onViews.length > 0 && suggest.kind !== 'idle' && (
         <SlotColumns
           presentation={presentation}
+          prefix={prefix}
           slots={onViews}
           columns={results?.columns ?? null}
           picks={view.picks}
@@ -110,7 +131,7 @@ function ReadyBody({ view, suggest, paging, notice, actionError, actions }: Read
         onAddToBank={() => void actions.addPicksToBank()}
         onClear={actions.clearPicks}
       />
-      {results !== null && (
+      {results !== null && !prefix && (
         <LineMatchList
           matches={results.lineMatches}
           total={results.lineMatchTotal}
@@ -137,16 +158,18 @@ export interface PatternPanelViewProps {
   /** Other selected snippets (ignored in pattern mode). */
   ignored: number;
   actions: PanelActions;
+  /** Ranked-set actions; the sets list shows only when given. */
+  setActions?: SetActions;
 }
 
-export function PatternPanelView({ view, suggest, paging, notice, actionError, snippetLabel, ignored, actions }: PatternPanelViewProps) {
+export function PatternPanelView({ view, suggest, paging, notice, actionError, snippetLabel, ignored, actions, setActions }: PatternPanelViewProps) {
   const { session } = view;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12, overflowY: 'auto', flex: 1, minHeight: 0 }}>
       <PatternHeader lineStart={session.lineStart} lineEnd={session.lineEnd} snippetLabel={snippetLabel} ignored={ignored} onBack={actions.exit} onReset={actions.reset} />
       {view.kind === 'detecting' && <div style={mutedStyle}>Finding where these lines rhyme…</div>}
       {view.kind === 'detect_failed' && <div style={errorStyle}>{describePatternError(view.error)}</div>}
-      {view.kind === 'ready' && <ReadyBody view={view} suggest={suggest} paging={paging} notice={notice} actionError={actionError} actions={actions} />}
+      {view.kind === 'ready' && <ReadyBody view={view} suggest={suggest} paging={paging} notice={notice} actionError={actionError} actions={actions} setActions={setActions} />}
       <PatternControls />
     </div>
   );
@@ -159,8 +182,8 @@ function snippetLabelOf(snippet: Snippet | undefined): string {
 }
 
 /**
- * The sidebar's Pattern mode: the lines with their slots, one list per on slot, the tuple tray and the
- * whole-line matches. Shown by RhymeSidebar while `rhymePatternStore.view` is not `off`.
+ * The sidebar's Pattern mode: the lines with their slots, the Rhyme | Prefix switch, the ranked sets, one
+ * list per on slot, the tuple tray and the whole-line matches (rhyme only). Shown by RhymeSidebar while `rhymePatternStore.view` is not `off`.
  */
 export default function PatternPanel() {
   useRhymePatternQuery();
@@ -183,6 +206,7 @@ export default function PatternPanel() {
       snippetLabel={snippetLabelOf(snippets.get(view.session.snippetId))}
       ignored={ignored}
       actions={useRhymePatternStore.getState()}
+      setActions={useRhymePatternStore.getState()}
     />
   );
 }

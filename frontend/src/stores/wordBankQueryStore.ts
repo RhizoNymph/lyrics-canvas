@@ -8,6 +8,9 @@ import type { BankFamiliesResponse, BankRhymesResponse, RelatedWordsResponse, Rh
 import { useWordBankStore } from './wordBankStore';
 import { currentRhymeOrder } from './rhymeOrderStore';
 import type { RhymeOrder } from '@/lib/rhyme/order';
+import { currentMatch } from './rhymeMatchStore';
+import { DEFAULT_MATCH_SETTING } from '@/lib/rhyme/match';
+import type { MatchSetting } from '@/lib/rhyme/match';
 
 /** A server-backed view: never fetched, in flight, a result, or a typed failure. */
 export type Remote<T> =
@@ -39,6 +42,8 @@ interface WordBankQueryState {
   rhymes: Remote<BankRhymesResponse>;
   /** The order the latest "rhymes with" request asked for (the response says which one it applied). */
   rhymesOrder: RhymeOrder;
+  /** The match (Rhyme | Prefix) the latest "rhymes with" request asked for; it titles the view. */
+  rhymesMatch: MatchSetting;
   related: RelatedState;
 
   setFamilyMinScore: (score: number) => void;
@@ -86,6 +91,7 @@ const INITIAL = {
   rhymeText: '',
   rhymes: { kind: 'idle' } as Remote<BankRhymesResponse>,
   rhymesOrder: 'rhyme' as RhymeOrder,
+  rhymesMatch: DEFAULT_MATCH_SETTING,
   related: { kind: 'idle' } as RelatedState,
 };
 
@@ -117,8 +123,9 @@ export const useWordBankQueryStore = create<WordBankQueryState>((set, get) => ({
       return;
     }
     const order = currentRhymeOrder();
-    set({ rhymes: { kind: 'loading' }, rhymesOrder: order });
-    const body = rhymesBody(anchor, useWordBankStore.getState().filter, get().rhymeMinScore, order);
+    const match = currentMatch();
+    set({ rhymes: { kind: 'loading' }, rhymesOrder: order, rhymesMatch: match });
+    const body = rhymesBody(anchor, useWordBankStore.getState().filter, get().rhymeMinScore, order, match);
     try {
       const value = await wordBankApi.rhymes(body);
       if (seq === rhymesSeq) set({ rhymes: { kind: 'ready', value } });

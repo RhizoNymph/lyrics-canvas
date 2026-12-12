@@ -9,6 +9,10 @@ import { orderPresentation, withBandHeaders } from '@/lib/rhyme/order';
 import type { RhymeOrder } from '@/lib/rhyme/order';
 import RhymeOrderToggle from '@/components/rhyme/order/RhymeOrderToggle';
 import { BandHeader, OrderNote, SimilarityBadge } from '@/components/rhyme/order/orderParts';
+import MatchSwitch from '@/components/rhyme/match/MatchSwitch';
+import PrefixText from '@/components/rhyme/match/PrefixText';
+import { DEFAULT_MATCH_SETTING, isPrefix, matchTitle } from '@/lib/rhyme/match';
+import type { MatchSetting } from '@/lib/rhyme/match';
 
 interface Props {
   state: Remote<BankRhymesResponse>;
@@ -26,22 +30,29 @@ interface Props {
   onSelectAll: (ids: readonly string[]) => void;
   /** The order the shown result was asked for (default "rhyme"); with the response's `order_applied` it picks headers or the "unavailable" note. */
   requestedOrder?: RhymeOrder;
+  /** The viewer's Rhyme | Prefix switch (default rhyme); prefix titles the view "Shares a prefix with". */
+  match?: MatchSetting;
 }
 
-/** Bank words ranked against one anchor (the one selected word, or typed text), with score bars. */
-export default function RhymesWithView({ state, text, selectedWordText, selectedCount, minScore, selected, onText, onMinScore, onToggleWord, onSelectAll, requestedOrder = 'rhyme' }: Props) {
+/**
+ * Bank words ranked against one anchor (the one selected word, or typed text), with score bars: rhymes, or
+ * with the switch on Prefix, words sharing a prefix (spelling prefixes highlighted).
+ */
+export default function RhymesWithView({ state, text, selectedWordText, selectedCount, minScore, selected, onText, onMinScore, onToggleWord, onSelectAll, requestedOrder = 'rhyme', match = DEFAULT_MATCH_SETTING }: Props) {
+  const title = matchTitle(match);
   const hasAnchor = text.trim() !== '' || selectedWordText !== null;
   const presentation = state.kind === 'ready' ? orderPresentation(requestedOrder, state.value.order_applied) : 'plain';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <input
-        aria-label="Rhymes with"
+        aria-label={title}
         value={text}
-        placeholder={selectedWordText !== null ? `Rhymes with "${selectedWordText}" (or type)` : 'Type a word, or select exactly one'}
+        placeholder={selectedWordText !== null ? `${title} "${selectedWordText}" (or type)` : 'Type a word, or select exactly one'}
         onChange={(e) => onText(e.target.value)}
         style={fieldStyle}
       />
       <MinScoreSlider label="Min score" value={minScore} onChange={onMinScore} />
+      <MatchSwitch />
       <RhymeOrderToggle />
       {!hasAnchor && (
         <div style={mutedTextStyle}>
@@ -65,7 +76,7 @@ export default function RhymesWithView({ state, text, selectedWordText, selected
             )}
           </div>
           <OrderNote presentation={presentation} />
-          <div role="listbox" aria-label="Rhyme matches" aria-multiselectable>
+          <div role="listbox" aria-label={isPrefix(match) ? 'Prefix matches' : 'Rhyme matches'} aria-multiselectable>
             {withBandHeaders(state.value.matches, presentation).map((item) => {
               if (item.kind === 'header') return <BandHeader key={item.key} band={item.band} />;
               const m = item.row;
@@ -77,7 +88,9 @@ export default function RhymesWithView({ state, text, selectedWordText, selected
                 onClick={() => onToggleWord(m.word.id)}
                 style={rowStyle(selected.has(m.word.id))}
               >
-                <span style={{ fontSize: 13, flex: 1 }}>{m.word.text}</span>
+                <span style={{ fontSize: 13, flex: 1 }}>
+                  <PrefixText text={m.word.text} letters={m.prefix_letters} />
+                </span>
                 <SimilarityBadge similarity={m.similarity} />
                 <ScoreBar value={m.score} label="score" />
                 <span style={{ ...mutedTextStyle, fontFamily: 'monospace' }}>d{m.match_depth}</span>

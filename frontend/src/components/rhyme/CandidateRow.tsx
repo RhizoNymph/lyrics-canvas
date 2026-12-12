@@ -6,6 +6,7 @@ import { btnStyle, primaryBtnStyle, monoStyle } from './sidebarStyles';
 import AddToBankButton from '@/components/wordBank/AddToBankButton';
 import { SimilarityBadge } from './order/orderParts';
 import { RhythmBadge } from './rhythm/rhythmParts';
+import PrefixText from './match/PrefixText';
 
 interface Props {
   candidate: RhymeCandidate;
@@ -42,7 +43,7 @@ export default function CandidateRow({ candidate, anchor, hasSlot, expanded, onT
           title="Search rhymes for this instead"
           style={{ fontWeight: 'bold', fontSize: 13, color: '#e0e0e0', textDecoration: 'underline dotted', textUnderlineOffset: 3 }}
         >
-          {candidate.text}
+          <PrefixText text={candidate.text} letters={candidate.prefix_letters} />
         </span>
         <span style={{ flex: 1 }} />
         <RhythmBadge fit={candidate.rhythm_fit} />
