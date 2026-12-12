@@ -289,6 +289,10 @@ Wire types (spec branch): TS in `frontend/src/types/` and Kotlin in
 
 ### Editor entry (web `InlineGridEditor.tsx`; Android editor)
 
+Web: implemented by `feat/web-editor-rhyme-map`, see [web_rhyme_map.md](./web_rhyme_map.md). It differs
+from the text below in two ways. Edits re-run the map (600 ms) instead of closing it. Multi-line
+selections are made by shift-clicking a cell on another row.
+
 - A text selection touching 1+ lines shows **"Rhymes in these lines"** in the selection menu (beside
   "Add to word bank", `components/wordBank/EditorBankMenu.tsx`). Web shortcut Ctrl/Cmd+Shift+M with an
   Alt+Shift+M fallback (check it is free). The selection extends to whole lines.
@@ -358,6 +362,12 @@ Spec branch:
 | `android/core/model/.../WordBank.kt` | `BankRhymesRequest.of(..., match, prefixMode, minPrefixLetters)` (sends only fields that change the query), `BankRhymeMatch.prefixLetters`, response echo |
 | `android/core/model/.../RhymeMap.kt` | `MapLimits`, `RhymeMapRequest`, `MapSyllableRef`, `MapMember`, `MapBand` (no loose; `rhymeBand`), `MapGroup`, `RhymeMapResponse`, `RhymeMapErrorCode` |
 | `android/core/model/src/test/.../RhymeMapDtoTest.kt` | DTO encoding / decoding / round-trip tests |
+
+Web editor entry (`feat/web-editor-rhyme-map`, see [web_rhyme_map.md](./web_rhyme_map.md#files)):
+`frontend/src/api/rhymeMap.ts`, `frontend/src/lib/rhyme/map/`, `frontend/src/stores/rhymeMapStore.ts`,
+`frontend/src/components/canvas/rhymeMap/`, plus small hooks in `InlineGridEditor.tsx`, `GridRow.tsx`,
+`EditorBankMenu.tsx`, `rhymePatternStore.ts` (`editAll`), `slotEdit.ts` (`applySlotEdits`), `uiStore.ts`
+(`openRhymeSidebar`) and `RhymeSidebar.tsx` (`data-rhyme-sidebar`).
 
 Phase 2 (planned): `backend/app/services/phonetics/{front_index.py, spelling_index.py, map/}`,
 `backend/app/services/rhyme_map_service.py`, endpoint in `backend/app/api/nlp.py`,

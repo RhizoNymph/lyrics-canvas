@@ -4,6 +4,7 @@ import type { GridCell } from '@/types';
 import { CELL_WIDTH, CELL_HEIGHT } from './gridConstants';
 import { useChunkDrag } from './useChunkDrag';
 import type { ChunkSelection } from './useChunkDrag';
+import type { CellPaint } from './rhymeMap/cellPaint';
 
 /** Width reserved right of the count badge for the per-row buttons (unscaled px). */
 export const ROW_CONTROLS_WIDTH = 64;
@@ -24,6 +25,8 @@ export interface GridRowProps {
   onMoveRow: (direction: -1 | 1) => void;
   onInsertRest: () => void;
   onRemoveRests: () => void;
+  /** Rhyme map overlay: cell index -> fill and underline (selection still wins the background). */
+  paint?: ReadonlyMap<number, CellPaint>;
 }
 
 const stop = (e: ReactMouseEvent) => e.stopPropagation();
@@ -67,6 +70,7 @@ export default function GridRow(props: GridRowProps) {
     >
       {cells.map((cell, col) => {
         const selected = selection !== null && col >= selection.start && col < selection.end;
+        const painted = props.paint?.get(col);
         return (
           <span
             key={col}
@@ -95,7 +99,7 @@ export default function GridRow(props: GridRowProps) {
               padding: `0 ${4 * s}px`,
               boxSizing: 'border-box',
               borderRight: '1px solid rgba(74, 74, 106, 0.35)',
-              borderBottom: '1px solid rgba(74, 74, 106, 0.18)',
+              borderBottom: painted ? `3px ${painted.lineStyle} ${painted.line}` : '1px solid rgba(74, 74, 106, 0.18)',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
@@ -103,7 +107,9 @@ export default function GridRow(props: GridRowProps) {
                 ? drag.dragging
                   ? 'rgba(99, 102, 241, 0.2)'
                   : 'rgba(99, 102, 241, 0.4)'
-                : active
+                : painted
+                  ? painted.fill
+                  : active
                   ? 'rgba(99, 102, 241, 0.06)'
                   : 'transparent',
               cursor: selected ? (drag.dragging ? 'grabbing' : 'grab') : 'pointer',

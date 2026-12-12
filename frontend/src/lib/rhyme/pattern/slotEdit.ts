@@ -180,3 +180,14 @@ export function applySlotEdit(state: SlotEditState, edit: SlotEdit): SlotEditRes
     }
   }
 }
+
+/** Apply edits in order, all or nothing: the first refusal is returned and nothing changes. */
+export function applySlotEdits(state: SlotEditState, edits: readonly SlotEdit[]): SlotEditResult {
+  let current = state;
+  for (const edit of edits) {
+    const result = applySlotEdit(current, edit);
+    if (!result.ok) return result;
+    current = result.state;
+  }
+  return { ok: true, state: current };
+}

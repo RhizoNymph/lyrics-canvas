@@ -38,6 +38,8 @@ interface UIState {
   // Actions
   /** Open the rhyme sidebar (closing the word bank), or close it. */
   toggleRhymeSidebar: () => void;
+  /** Open the rhyme sidebar (closing the word bank); no-op when it is already open. */
+  openRhymeSidebar: () => void;
   /** Open the word bank (closing the rhyme sidebar), or close it. */
   toggleWordBank: () => void;
   toggleSimilarityPanel: () => void;
@@ -68,6 +70,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   canvasesPopover: null,
 
   toggleRhymeSidebar: () => set((s) => ({ rightPanel: s.rightPanel === 'rhymes' ? 'none' : 'rhymes' })),
+  openRhymeSidebar: () => set((s) => (s.rightPanel === 'rhymes' ? s : { rightPanel: 'rhymes' })),
   toggleWordBank: () => set((s) => ({ rightPanel: s.rightPanel === 'words' ? 'none' : 'words' })),
   toggleSimilarityPanel: () => set((s) => ({ similarityPanelOpen: !s.similarityPanelOpen })),
   setExportDialogOpen: (open) => set({ exportDialogOpen: open }),

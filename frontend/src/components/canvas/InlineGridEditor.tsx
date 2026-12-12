@@ -48,6 +48,11 @@ import { useWordBankStore } from '@/stores/wordBankStore';
 import { useNavigate } from 'react-router-dom';
 import { alsoOnText, otherCanvases } from '@/lib/placements';
 import { displayText } from '@/lib/grid';
+import { isRhymeMapShortcut } from '@/lib/rhyme/map';
+import type { MapSelection } from '@/lib/rhyme/map';
+import RhymeMapStrip from './rhymeMap/RhymeMapStrip';
+import { selectionMenuItems } from './rhymeMap/selectionMenu';
+import { useEditorRhymeMap } from './rhymeMap/useEditorRhymeMap';
 
 const SYLLABIFY_DEBOUNCE_MS = 300;
 
@@ -109,9 +114,13 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
   const [selection, setSelection] = useState<CellSelection | null>(null);
   const [snippetType, setSnippetType] = useState<SnippetType>(snippet?.snippet_type || 'freestyle');
   const [hoveredRow, setHoveredRow] = useState(-1);
-  /** The "Add to word bank" context menu over a text selection in the active row. */
-  const [bankMenu, setBankMenu] = useState<{ x: number; y: number; text: string } | null>(null);
-  const closeBankMenu = useCallback(() => setBankMenu(null), []);
+  /** The selection menu: "Add to word bank" (text in the active row) and "Rhymes in these lines". */
+  const [selectionMenu, setSelectionMenu] = useState<{ x: number; y: number; text: string | null; map: MapSelection } | null>(null);
+  const closeSelectionMenu = useCallback(() => setSelectionMenu(null), []);
+  /** Rhyme map overlay: row span (shift-click across rows), cell colours, re-run on edits (rhymeMap/). */
+  const rhymeMap = useEditorRhymeMap(snippetId, rows);
+  const keepsOpenRef = useRef(rhymeMap.keepsOpen);
+  keepsOpenRef.current = rhymeMap.keepsOpen;
 
   const editorRef = useRef<HTMLDivElement>(null);
   const inputRefs = useRef<Map<number, HTMLInputElement>>(new Map());
@@ -333,7 +342,7 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest('[data-keep-editor-open]')) return;
+      if (target?.closest('[data-keep-editor-open]') || keepsOpenRef.current(target)) return;
       if (editorRef.current && !editorRef.current.contains(e.target as Node)) {
         save();
       }
@@ -353,6 +362,13 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
   };
 
   const selectCell = (row: number, col: number, extend: boolean) => {
+    // Shift-click on another row selects whole rows (for "Rhymes in these lines").
+    if (extend && rhymeMap.shiftClick(row, selection?.row ?? null)) {
+      setSelection(null);
+      editorRef.current?.focus();
+      return;
+    }
+    rhymeMap.clearSpan();
     setSelection((sel) => {
       if (extend && sel && sel.row === row) {
         return { row, start: Math.min(sel.start, col), end: Math.max(sel.end, col + 1) };
@@ -405,6 +421,7 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
 
   const activateRow = (row: number) => {
     setSelection(null);
+    rhymeMap.clearSpan();
     setActiveRow(row);
   };
 
@@ -451,7 +468,19 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
     void useWordBankStore.getState().addFromText(text, 'editor');
   };
 
+  /** Ctrl/Cmd+Shift+M (or Alt+Shift+M) and the menu: map the selection's whole lines. */
+  const openRhymeMap = (sel: MapSelection) => {
+    const problem = rhymeMap.openFrom(sel);
+    if (problem !== null) setNotice(problem);
+  };
+
   const onInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>, row: number) => {
+    if (isRhymeMapShortcut(e.nativeEvent)) {
+      // The caret's line counts: a partial selection maps the whole line.
+      e.preventDefault();
+      openRhymeMap({ kind: 'text', row });
+      return;
+    }
     if (isAddSelectionShortcut(e.nativeEvent)) {
       const text = selectedFieldText(e.currentTarget.value, e.currentTarget.selectionStart, e.currentTarget.selectionEnd);
       if (text.trim() !== '') {
@@ -512,9 +541,21 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
       else undoLocal();
       return;
     }
+    const mapSelection: MapSelection | null = rhymeMap.rowSpan
+      ? { kind: 'rows', ...rhymeMap.rowSpan }
+      : selection
+        ? { kind: 'cells', row: selection.row }
+        : null;
+    if (isRhymeMapShortcut(e.nativeEvent)) {
+      e.preventDefault();
+      if (mapSelection !== null) openRhymeMap(mapSelection);
+      return;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       if (selection) setSelection(null);
+      else if (rhymeMap.rowSpan) rhymeMap.clearSpan();
+      else if (rhymeMap.escape()) return;
       else if (activeRow >= 0) setActiveRow(-1);
       else save();
       return;
@@ -746,6 +787,8 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
         </div>
       )}
 
+      <RhymeMapStrip snippetId={snippetId} scale={s} />
+
       {/* Staff body (musical mode) */}
       {staffShown && track.score !== null && (
         <div style={{ padding: `${PADDING * s}px` }}>
@@ -755,6 +798,14 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
 
       {/* Grid body (inline: wide enough for the longest row, scrolls sideways inside the row) */}
       <div
+        onContextMenu={(e) => {
+          // A cell chunk or a row span: the selection menu with "Rhymes in these lines".
+          if (isTextTarget(e.target)) return;
+          const map: MapSelection | null = rhymeMap.rowSpan ? { kind: 'rows', ...rhymeMap.rowSpan } : selection ? { kind: 'cells', row: selection.row } : null;
+          if (map === null) return;
+          e.preventDefault();
+          setSelectionMenu({ x: e.clientX, y: e.clientY, text: null, map });
+        }}
         style={{
           padding: `${PADDING * s}px`,
           ...(placement.kind === 'inline' ? { minWidth: contentWidth, boxSizing: 'border-box' } : {}),
@@ -780,6 +831,7 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
               onMoveRow={(direction) => moveRow(row, direction)}
               onInsertRest={() => rowSelection && insertRestBefore({ row, ...rowSelection })}
               onRemoveRests={() => rowSelection && removeSelectedRests({ row, ...rowSelection })}
+              paint={rhymeMap.paintFor(row)}
             />
           ) : (
             <GridRow
@@ -819,7 +871,7 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
                       // No selection: keep the browser's own menu.
                       if (text.trim() === '') return;
                       e.preventDefault();
-                      setBankMenu({ x: e.clientX, y: e.clientY, text });
+                      setSelectionMenu({ x: e.clientX, y: e.clientY, text, map: { kind: 'text', row } });
                     }}
                     placeholder="Type lyrics..."
                     style={{
@@ -849,8 +901,9 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
               onMouseLeave={() => setHoveredRow(-1)}
               style={{
                 cursor: 'text',
-                background:
-                  hoveredRow === row
+                background: rhymeMap.inSpan(row)
+                  ? 'rgba(99, 102, 241, 0.18)'
+                  : hoveredRow === row
                     ? 'rgba(99, 102, 241, 0.08)'
                     : row % 2 === 0
                       ? 'rgba(36, 36, 72, 0.5)'
@@ -871,9 +924,11 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
           );
         })}
         <div style={{ paddingTop: 4 * s, fontSize: 9 * s, fontFamily: 'monospace', color: '#4a4a6a', whiteSpace: 'nowrap' }}>
-          {selection
+          {rhymeMap.rowSpan
+            ? 'shift-click another line to change the lines · right-click or ctrl+shift+M: rhymes in these lines · esc'
+            : selection
             ? 'drag or ←/→ to move (→ at the end adds a rest) · shift-click extends · +· rest · − remove rest · alt+↑/↓ move line · esc'
-            : 'click a syllable to select · double-click to edit text · _ is a rest · ▲▼ move line · enter splits · ⌫ at start joins'}
+            : 'click a syllable to select · shift-click another line selects lines · double-click to edit text · _ is a rest · ▲▼ move line · enter splits · ⌫ at start joins'}
         </div>
       </div>
 
@@ -881,8 +936,18 @@ export default function InlineGridEditor({ snippetId, placement }: Props) {
       {draftOpen && (
         <ScoreDraftDialog snippet={snippet} onDraft={onDraft} onClose={() => setDraftOpen(false)} draftGrid={localGridDrafter(rows.gridData)} />
       )}
-      {bankMenu !== null && (
-        <EditorBankMenu x={bankMenu.x} y={bankMenu.y} onAdd={() => addSelectionToBank(bankMenu.text)} onClose={closeBankMenu} />
+      {selectionMenu !== null && (
+        <EditorBankMenu
+          x={selectionMenu.x}
+          y={selectionMenu.y}
+          items={selectionMenuItems({
+            text: selectionMenu.text,
+            map: rhymeMap.check(selectionMenu.map),
+            addToBank: addSelectionToBank,
+            openMap: rhymeMap.openRange,
+          })}
+          onClose={closeSelectionMenu}
+        />
       )}
     </div>
   );
