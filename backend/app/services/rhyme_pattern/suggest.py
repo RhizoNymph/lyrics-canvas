@@ -6,10 +6,10 @@ data and runs ``compute`` in a worker thread.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
-from app.schemas.rhyme_pattern import LineMatchHit, LineMatchModel, PatternCandidateModel
+from app.schemas.rhyme_pattern import LineMatchHit, LineMatchModel, PatternCandidateModel, PatternSetModel
 from app.services.phonetics.dialect import DialectMap
 from app.services.phonetics.index import RhymeIndex
 from app.services.phonetics.pattern.candidates import SlotCandidate, slot_candidates
@@ -19,11 +19,12 @@ from app.services.phonetics.pattern.types import PatternSlot
 from app.services.phonetics.score import ScoreWeights
 from app.services.phonetics.sources.base import SourceName
 from app.services.phonetics_service import note_unit, split_lines
-from app.services.rhyme_pattern.models import line_match_model, pattern_candidate_model
+from app.services.rhyme_pattern.models import line_match_model, pattern_candidate_model, pattern_set_model
 from app.services.rhyme_pattern.resolve import PatternLine, pattern_line
+from app.services.rhyme_pattern.sets import SetOption, ranked_sets
 from app.services.rhyme_suggest_service import SnippetRecord, fits_slot, snippet_phonetics
 from app.schemas.rhyme import Slot
-from app.services.rhyme_order import Ordered, rhyme_order
+from app.services.rhyme_order import OrderName, Ordered, rhyme_order
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +130,7 @@ class SuggestResult:
     pages: list[SlotPage]
     line_matches: list[LineMatchModel]
     line_match_total: int
+    sets: list[PatternSetModel]
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +145,8 @@ class SuggestParams:
     line_matches: bool
     line_match_limit: int
     line_match_offset: int
+    sets: bool
+    set_limit: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,40 +183,94 @@ def rank_slots(
     return RankedSlots(ranked=ranked, note_hits=note_hits)
 
 
+class ColumnModels:
+    """Each slot's candidate models by position in its ordered column, built once, so a candidate
+    on a page and the same candidate in a set are one object."""
+
+    def __init__(
+        self,
+        slots: Sequence[SlotRequest],
+        orders: Sequence[Sequence[Ordered[Ranked]]],
+        snippet_id: str,
+        notes: NoteSpans | None,
+    ) -> None:
+        self._slots = slots
+        self._orders = orders
+        self._snippet_id = snippet_id
+        self._notes = notes
+        self._built: dict[tuple[int, int], PatternCandidateModel] = {}
+
+    def model(self, slot_index: int, position: int) -> PatternCandidateModel:
+        key = (slot_index, position)
+        built = self._built.get(key)
+        if built is None:
+            o = self._orders[slot_index][position]
+            found, source = o.item.found, o.item.source
+            built = pattern_candidate_model(
+                found,
+                source,
+                self._slots[slot_index].slot,
+                self._snippet_id,
+                _grid_of(found, self._notes) if source == "notes" else None,
+                o.similarity,
+            )
+            self._built[key] = built
+        return built
+
+    def window(self, slot_index: int, start: int, stop: int) -> list[PatternCandidateModel]:
+        stop = min(stop, len(self._orders[slot_index]))
+        return [self.model(slot_index, i) for i in range(start, stop)]
+
+
+def candidate_sound(c: PatternCandidateModel) -> tuple[tuple[tuple[str, ...], str, tuple[str, ...], int], ...]:
+    """The candidate's full pronunciation as sent (dialect applied): equal sounds are homophones."""
+    return tuple((tuple(s.onset), s.nucleus, tuple(s.coda), s.stress) for s in c.syllables)
+
+
+def _set_options(models: ColumnModels, slot_index: int, size: int) -> Iterator[SetOption[PatternCandidateModel]]:
+    """The column's options in order, building each candidate model only when the set search reads it."""
+    for position in range(size):
+        c = models.model(slot_index, position)
+        yield SetOption(
+            item=c, id=c.id, text=c.text, score=c.score, fits=c.fits_slot, similarity=c.similarity, sound=candidate_sound(c)
+        )
+
+
+def slot_sets(
+    slots: Sequence[SlotRequest],
+    models: ColumnModels,
+    orders: Sequence[Sequence[Ordered[Ranked]]],
+    order: OrderName,
+    set_limit: int,
+) -> list[PatternSetModel]:
+    """Ranked, diverse sets over each column's first ``SET_TOP`` distinct-sound candidates (full ordered
+    list, not the page)."""
+    columns = [_set_options(models, i, len(ordered)) for i, ordered in enumerate(orders)]
+    return [pattern_set_model([s.id for s in slots], found) for found in ranked_sets(columns, order, set_limit)]
+
+
 def page_slots(
     slots: Sequence[SlotRequest],
     ranked: RankedSlots,
     orders: Sequence[Sequence[Ordered[Ranked]]],
+    order: OrderName,
     params: SuggestParams,
     dialect: DialectMap,
     notes: NoteSpans | None,
 ) -> SuggestResult:
-    """Each slot's page of ``orders`` (one ordered list per slot) and the window of line matches."""
+    """Each slot's page of ``orders`` (one ordered list per slot, in the applied ``order``), the
+    ranked sets and the window of line matches."""
+    models = ColumnModels(slots, orders, params.snippet_id, notes)
     pages: list[SlotPage] = []
-    for request, ordered in zip(slots, orders):
+    for i, (request, ordered) in enumerate(zip(slots, orders)):
         offset = params.offsets.get(request.id, 0)
-        page = ordered[offset : offset + params.limit]
-        pages.append(
-            SlotPage(
-                candidates=[
-                    pattern_candidate_model(
-                        o.item.found,
-                        o.item.source,
-                        request.slot,
-                        params.snippet_id,
-                        _grid_of(o.item.found, notes) if o.item.source == "notes" else None,
-                        o.similarity,
-                    )
-                    for o in page
-                ],
-                total=len(ordered),
-            )
-        )
+        pages.append(SlotPage(candidates=models.window(i, offset, offset + params.limit), total=len(ordered)))
+    sets = slot_sets(slots, models, orders, order, params.set_limit) if params.sets else []
     matches = (
         line_matches(slots, ranked.note_hits, notes, dialect, params.exclude) if params.line_matches and notes else []
     )
     window = matches[params.line_match_offset : params.line_match_offset + params.line_match_limit]
-    return SuggestResult(pages=pages, line_matches=window, line_match_total=len(matches))
+    return SuggestResult(pages=pages, line_matches=window, line_match_total=len(matches), sets=sets)
 
 
 def compute(
@@ -224,7 +282,7 @@ def compute(
 ) -> SuggestResult:
     """Today's order: rank every slot and page it."""
     ranked = rank_slots(slots, params, notes, dictionary)
-    return page_slots(slots, ranked, [rhyme_order(r) for r in ranked.ranked], params, dialect, notes)
+    return page_slots(slots, ranked, [rhyme_order(r) for r in ranked.ranked], "rhyme", params, dialect, notes)
 
 
 def _grid_of(found: SlotCandidate, notes: NoteSpans | None) -> Mapping[str, object] | None:

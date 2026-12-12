@@ -71,7 +71,7 @@ def test_suggest_shape(client: TestClient):
     res = client.post(SUGGEST, json={**RANGE, "slots": SLOTS, "limit": 5})
     assert res.status_code == 200, res.text
     body = res.json()
-    assert set(body) == {"slots", "line_matches", "line_match_total", "elapsed_ms", "order_applied"}
+    assert set(body) == {"slots", "line_matches", "line_match_total", "elapsed_ms", "order_applied", "sets"}
     result = body["slots"][0]
     assert set(result) == {"slot", "candidates", "total"}
     assert result["slot"]["id"] == "s0"
@@ -87,6 +87,25 @@ def test_suggest_shape(client: TestClient):
     assert set(match) == {"unit", "hits", "slots_hit", "score"}
     assert set(match["hits"][0]) == {"slot_id", "word_start", "word_end", "text", "score"}
     assert match["unit"]["id"].startswith("note:")
+
+
+def test_suggest_sets_shape(client: TestClient):
+    res = client.post(SUGGEST, json={**RANGE, "slots": SLOTS, "limit": 1, "set_limit": 4})
+    assert res.status_code == 200, res.text
+    sets = res.json()["sets"]
+    assert 0 < len(sets) <= 4
+    first = sets[0]
+    assert set(first) == {"picks", "score", "weakest", "mean", "fits", "band", "similarity"}
+    assert [p["slot_id"] for p in first["picks"]] == ["s0", "s1", "s2"]
+    assert set(first["picks"][0]) == {"slot_id", "candidate"}
+    assert "member_scores" in first["picks"][0]["candidate"]
+    assert first["similarity"] is None
+
+
+def test_suggest_sets_off_leaves_the_field_off_the_wire(client: TestClient):
+    res = client.post(SUGGEST, json={**RANGE, "slots": SLOTS, "sets": False})
+    assert res.status_code == 200, res.text
+    assert "sets" not in res.json()
 
 
 def test_not_found(client: TestClient):
@@ -125,6 +144,8 @@ def test_invalid_tag_filter(client: TestClient):
         (SUGGEST, {**RANGE, "slots": SLOTS, "offsets": {"s0": -1}}),
         (SUGGEST, {**RANGE, "slots": [{"k": 5, "members": [_span(0, 3)]}]}),
         (SUGGEST, {**RANGE, "slots": SLOTS, "sources": []}),
+        (SUGGEST, {**RANGE, "slots": SLOTS, "set_limit": 0}),
+        (SUGGEST, {**RANGE, "slots": SLOTS, "set_limit": 51}),
     ],
 )
 def test_validation_422(client: TestClient, path, body):

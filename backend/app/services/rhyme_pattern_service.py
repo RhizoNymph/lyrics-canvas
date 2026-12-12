@@ -173,6 +173,8 @@ async def suggest(
         line_matches=req.line_matches,
         line_match_limit=req.line_match_limit,
         line_match_offset=req.line_match_offset,
+        sets=req.sets,
+        set_limit=req.set_limit,
     )
 
     def rank():
@@ -188,7 +190,7 @@ async def suggest(
     ordered = await apply_orders(
         req.order, ranked.ranked, score=_score, text=_text, target=target, meaning=meaning
     )
-    result = await asyncio.to_thread(page_slots, slots, ranked, ordered.lists, params, dialect, notes)
+    result = await asyncio.to_thread(page_slots, slots, ranked, ordered.lists, ordered.applied, params, dialect, notes)
     response = PatternSuggestResponse(
         slots=[
             PatternSlotResult(slot=slot_model(s.id, s.slot, rng), candidates=page.candidates, total=page.total)
@@ -198,13 +200,14 @@ async def suggest(
         line_match_total=result.line_match_total,
         elapsed_ms=_elapsed(started),
         order_applied=ordered.applied,
+        sets=result.sets,
     )
     logger.info(
         "rhyme_pattern.suggest snippet=%s lines=%d slots=%d candidates=%s line_matches=%d sources=%s tag_filter=%s "
-        "order=%s order_applied=%s elapsed_ms=%.1f",
+        "order=%s order_applied=%s sets=%d elapsed_ms=%.1f",
         record.id, rng.line_count, len(slots), ",".join(str(p.total) for p in result.pages), result.line_match_total,
         ",".join(req.sources), req.tag_filter is not None and bool(req.tag_filter.strip()), req.order, ordered.applied,
-        response.elapsed_ms,
+        len(result.sets), response.elapsed_ms,
     )
     return response
 

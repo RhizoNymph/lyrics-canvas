@@ -111,6 +111,8 @@ class PatternSuggestRequest(PatternLines):
     line_match_limit: int = 30       # 1..100
     line_match_offset: int = 0       # ge 0
     order: Literal["rhyme", "meaning"] = "rhyme"   # per slot column; see rhyme_view.md#rhyme-then-meaning
+    sets: bool = True                # ranked word sets (rhyme_map.md#ranked-sets)
+    set_limit: int = 20              # 1..50
 class PatternCandidateModel(RhymeCandidateModel):
     member_scores: list[float]       # member order
 class PatternSlotResult(BaseModel):
@@ -130,6 +132,7 @@ class PatternSuggestResponse(BaseModel):
     line_match_total: int
     elapsed_ms: float
     order_applied: Literal["rhyme", "meaning"]   # "rhyme" when meaning was asked but the model is unavailable
+    sets: list[PatternSetModel] = [] # one pick per slot; left off the wire when empty
 ```
 
 Candidate fields (inherited from `RhymeCandidateModel`): `score = min(member_scores)`; `match_depth` and
@@ -147,6 +150,18 @@ text, or its current `snippet_embeddings` row), then score, then the rhyme posit
 1500 candidates, before `offsets` / `limit` paging. All columns are embedded in one batch. Line
 matches keep their order. Without the model the columns keep today's order and `order_applied` is
 `"rhyme"`.
+
+**Ranked sets** (`sets: true`, the default; full rules in
+[rhyme_map.md](./rhyme_map.md#ranked-sets)): word sets for the next line(s), one pick per slot in slot
+order, from a beam search over each column's first 12 candidates in its applied order (before
+`offsets` / `limit`). A pick's `candidate` is the column's own candidate model. Empty (and left off the
+wire) when `sets` is false, a column is empty, or every combination repeats a word.
+
+Diversity rule: before the beam, homophones collapse per column (identical full pronunciation, e.g.
+blond / blonde: the first in column order stays), and the 12 are the first 12 distinct sounds. After
+ranking, sets are picked greedily: a set is skipped while one of its picks (lowercased text) is already
+in `MAX_PICK_REUSE = 2` chosen sets; only when the walk runs out do the skipped sets fill in, in rank
+order, after the chosen ones.
 
 ### Errors
 
@@ -244,13 +259,20 @@ PatternSuggestRequest
          desc, match_depth desc, notes before dictionary, id   (rank_slots)
   -> order="meaning": target = the request snippet (stored row or display text); apply_orders over
      every column with one embedding batch (MeaningService); fallback order_applied="rhyme"
-  -> worker thread (page_slots): per slot page [offsets[id], +limit) of the ordered column
+  -> worker thread (page_slots): per slot page [offsets[id], +limit) of the ordered column; candidate
+     models are built once per (slot, position) (ColumnModels), so a page and the sets share them
+     sets (when req.sets): slot_sets -> lazy SetOption per column model (sound = pronunciation) ->
+       sets.ranked_sets(columns, order_applied, set_limit): distinct_sounds (first 12 distinct
+       pronunciations per column), beam_sets (beam 200, slot by slot, skip a pick whose text
+       (case-insensitive) or last word (letters only) is already in the partial set, keep the best
+       partials by the order's key), select_diverse (skip sets reusing a pick already in 2 chosen
+       sets, fill from skipped in rank order) -> pattern_set_model (SetPickModel per slot id)
      line matches (from the note candidates of every slot, before the text drop and line dedupe):
        per note line with options for 2+ slots: best_hits DP over (slot, word position), most hits then
        summed score, in slot order and word order, no overlap; keep >= 2 hits; skip a line whose
        note:<sid>:<line>:0 id is excluded; rank slots_hit desc, score desc, id; page
   -> PatternSuggestResponse; info log rhyme_pattern.suggest snippet lines slots candidates line_matches
-     sources tag_filter order order_applied elapsed_ms
+     sources tag_filter order order_applied sets elapsed_ms
 ```
 
 Detect: load, dialect / weights, range, `detect`, models; logs `rhyme_pattern.detect snippet lines
@@ -270,14 +292,15 @@ pattern_lines min_score slots coverage elapsed_ms`.
 | `backend/app/services/phonetics/pattern/line_match.py` | Hits DP for one line | `HitOption`, `best_hits` |
 | `backend/app/services/rhyme_pattern/errors.py` | Typed errors | `PatternErrorCode`, `PatternError`, `PatternRangeInvalidError`, `PatternSpanInvalidError`, `PatternSlotOrderError` |
 | `backend/app/services/rhyme_pattern/resolve.py` | Range loading and slot spec checks | `PatternLine`, `PatternRange`, `pattern_line`, `resolve_range`, `ResolvedSlot`, `slot_ids`, `resolve_slots` |
-| `backend/app/services/rhyme_pattern/models.py` | Engine -> response models | `line_model`, `span_model`, `slot_model`, `pattern_candidate_model`, `line_match_model`, `pattern_span_id` |
-| `backend/app/services/rhyme_pattern/suggest.py` | Note span index, ranking, paging, line matches | `NoteSpans`, `build_note_spans`, `rank_slot`, `repeats_member`, `SlotRequest`, `SuggestParams`, `Ranked`, `RankedSlots`, `rank_slots`, `page_slots`, `compute` (rank + today's order + page), `line_matches` |
+| `backend/app/services/rhyme_pattern/models.py` | Engine -> response models | `line_model`, `span_model`, `slot_model`, `pattern_candidate_model`, `line_match_model`, `pattern_span_id`, `pattern_set_model` |
+| `backend/app/services/rhyme_pattern/suggest.py` | Note span index, ranking, paging, sets wiring, line matches | `NoteSpans`, `build_note_spans`, `rank_slot`, `repeats_member`, `SlotRequest`, `SuggestParams` (`sets`, `set_limit`), `Ranked`, `RankedSlots`, `rank_slots`, `ColumnModels`, `candidate_sound`, `slot_sets`, `page_slots(..., order, ...)`, `SuggestResult.sets`, `compute` (rank + today's order + page), `line_matches` |
+| `backend/app/services/rhyme_pattern/sets.py` | Pure ranked-set beam search and diversity | `SET_TOP` (12), `SET_BEAM` (200), `MAX_PICK_REUSE` (2), `SetOption[T]` (`sound`), `RankedSet[T]`, `distinct_sounds`, `beam_sets`, `select_diverse`, `ranked_sets`, `set_score`, `last_word`, `SetSearchError` |
 | `backend/app/services/rhyme_pattern_service.py` | Entry points and data access | `detect`, `suggest(..., meaning=, embeddings=)`, `PatternRepository`, `DbPatternRepository` (adds `snippet_on_canvas`), `default_dictionary_index`, `DictionaryIndexFactory` |
 | `backend/app/services/rhyme_order.py`, `backend/app/services/meaning/` | Meaning order (see rhyme_view.md#rhyme-then-meaning) | `apply_orders`, `MeaningService`, `snippet_parts` |
 | `backend/app/api/nlp.py` | Routes and error mapping | `rhyme_pattern_detect`, `rhyme_pattern_suggest`, `pattern_http_error` |
 | `backend/app/services/rhyme_suggest_service.py` | Reused: records, repository, `resolve_dialect/weights` (now typed by `PhoneticsOptions`), `candidate_model`, `unit_model`, `fits_slot`, `matches_filter` | |
 | `backend/tests/meaning/test_pattern_meaning.py` | Meaning order per column, line matches unchanged, offsets, fallback | |
-| `backend/tests/rhyme_pattern/` | Spans, detection (example, partial, crossing, cap, timing), candidates, line matches, service, route, DB tests; `fakes.py` (`FakePatternRepository`, `fake_dictionary_index`, `pattern_repo`) | |
+| `backend/tests/rhyme_pattern/` | Spans, detection (example, partial, crossing, cap, timing), candidates, line matches, service, route, DB tests, sets (`test_sets.py` pure, `test_suggest_sets.py` service); `fakes.py` (`FakePatternRepository`, `fake_dictionary_index`, `pattern_repo`) | |
 | `docs/api/openapi.json` | Regenerated snapshot | |
 
 ## Invariants
@@ -297,6 +320,11 @@ pattern_lines min_score slots coverage elapsed_ms`.
 - `exclude_ids` removes units from every slot and from line-match hits. An excluded `note:<sid>:<line>:0`
   removes that line from line matches.
 - Line matches have at least 2 hits, at most one per slot, in slot order and word order, with no overlap.
+- Sets: one pick per slot, each pick a candidate among its column's first 12 distinct pronunciations
+  in the applied order (independent of `offsets` / `limit`); no two picks share a text
+  (case-insensitive) or last word; homophones of one slot never both appear; a pick's lowercased text
+  is in at most 2 sets unless the walk ran out (filled tail); at most `set_limit`; none when a column
+  is empty.
 - The dictionary source is never tag-filtered. Notes and line matches use only snippets that match
   `tag_filter`.
 - rhyme-suggest behaviour is unchanged.
