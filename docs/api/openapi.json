@@ -1666,6 +1666,145 @@
         "title": "LoginRequest",
         "type": "object"
       },
+      "MapGroupModel": {
+        "properties": {
+          "band": {
+            "enum": [
+              "perfect",
+              "strong",
+              "near"
+            ],
+            "title": "Band",
+            "type": "string"
+          },
+          "cohesion": {
+            "title": "Cohesion",
+            "type": "number"
+          },
+          "colour": {
+            "maximum": 23.0,
+            "minimum": 0.0,
+            "title": "Colour",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "lines_covered": {
+            "minimum": 1.0,
+            "title": "Lines Covered",
+            "type": "integer"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/MapMemberModel"
+            },
+            "minItems": 2,
+            "title": "Members",
+            "type": "array"
+          },
+          "syllable_count": {
+            "minimum": 1.0,
+            "title": "Syllable Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "colour",
+          "label",
+          "members",
+          "cohesion",
+          "band",
+          "syllable_count",
+          "lines_covered"
+        ],
+        "title": "MapGroupModel",
+        "type": "object"
+      },
+      "MapMemberModel": {
+        "properties": {
+          "line_index": {
+            "minimum": 0.0,
+            "title": "Line Index",
+            "type": "integer"
+          },
+          "prefix_letters": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefix Letters"
+          },
+          "syllables": {
+            "items": {
+              "$ref": "#/components/schemas/MapSyllableRef"
+            },
+            "minItems": 1,
+            "title": "Syllables",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "word_end": {
+            "minimum": 1.0,
+            "title": "Word End",
+            "type": "integer"
+          },
+          "word_start": {
+            "minimum": 0.0,
+            "title": "Word Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "line_index",
+          "word_start",
+          "word_end",
+          "text",
+          "syllables"
+        ],
+        "title": "MapMemberModel",
+        "type": "object"
+      },
+      "MapSyllableRef": {
+        "description": "One grid syllable cell to colour.",
+        "properties": {
+          "cell_index": {
+            "minimum": 0.0,
+            "title": "Cell Index",
+            "type": "integer"
+          },
+          "syllable_index": {
+            "minimum": 0.0,
+            "title": "Syllable Index",
+            "type": "integer"
+          },
+          "word_index": {
+            "minimum": 0.0,
+            "title": "Word Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cell_index",
+          "word_index",
+          "syllable_index"
+        ],
+        "title": "MapSyllableRef",
+        "type": "object"
+      },
       "MergeMode": {
         "enum": [
           "vertical",
@@ -2972,6 +3111,171 @@
           "raw_text"
         ],
         "title": "RhymeGridLineModel",
+        "type": "object"
+      },
+      "RhymeMapErrorBody": {
+        "properties": {
+          "error": {
+            "const": "map_range_invalid",
+            "title": "Error",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ],
+        "title": "RhymeMapErrorBody",
+        "type": "object"
+      },
+      "RhymeMapErrorResponse": {
+        "description": "422 ``detail`` when the range has 0 or more than 16 lines, or no line with words.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/RhymeMapErrorBody"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "RhymeMapErrorResponse",
+        "type": "object"
+      },
+      "RhymeMapRequest": {
+        "description": "A consecutive range ``[line_start, line_end)`` of one snippet's lines: 1..16 lines, at least\none with words. A single line is valid (internal rhymes).",
+        "properties": {
+          "canvas_id": {
+            "minLength": 1,
+            "title": "Canvas Id",
+            "type": "string"
+          },
+          "dialect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DialectMapModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "line_end": {
+            "minimum": 0.0,
+            "title": "Line End",
+            "type": "integer"
+          },
+          "line_start": {
+            "minimum": 0.0,
+            "title": "Line Start",
+            "type": "integer"
+          },
+          "match": {
+            "default": "rhyme",
+            "enum": [
+              "rhyme",
+              "prefix"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
+          "min_prefix_letters": {
+            "default": 3,
+            "maximum": 8.0,
+            "minimum": 2.0,
+            "title": "Min Prefix Letters",
+            "type": "integer"
+          },
+          "min_score": {
+            "default": 0.75,
+            "maximum": 1.0,
+            "minimum": 0.3,
+            "title": "Min Score",
+            "type": "number"
+          },
+          "prefix_mode": {
+            "default": "sound",
+            "enum": [
+              "sound",
+              "spelling"
+            ],
+            "title": "Prefix Mode",
+            "type": "string"
+          },
+          "snippet_id": {
+            "minLength": 1,
+            "title": "Snippet Id",
+            "type": "string"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScoreWeightsModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "canvas_id",
+          "snippet_id",
+          "line_start",
+          "line_end"
+        ],
+        "title": "RhymeMapRequest",
+        "type": "object"
+      },
+      "RhymeMapResponse": {
+        "properties": {
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "number"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/MapGroupModel"
+            },
+            "maxItems": 24,
+            "title": "Groups",
+            "type": "array"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/PatternLineModel"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "match": {
+            "enum": [
+              "rhyme",
+              "prefix"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
+          "prefix_mode": {
+            "enum": [
+              "sound",
+              "spelling"
+            ],
+            "title": "Prefix Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lines",
+          "groups",
+          "match",
+          "prefix_mode",
+          "elapsed_ms"
+        ],
+        "title": "RhymeMapResponse",
         "type": "object"
       },
       "RhymeSuggestCandidateModel": {
@@ -7439,6 +7743,53 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/api/nlp/rhyme-map": {
+      "post": {
+        "description": "Groups of syllables that rhyme (or share a prefix) across 1..16 lines of one snippet\n(docs/features/rhyme_map.md#rhyme-map).",
+        "operationId": "rhyme_map_api_nlp_rhyme_map_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RhymeMapRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RhymeMapResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RhymeMapErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rhyme Map",
+        "tags": [
+          "nlp"
+        ]
       }
     },
     "/api/nlp/rhyme-pattern/detect": {
