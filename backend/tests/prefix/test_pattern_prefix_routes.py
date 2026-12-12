@@ -91,6 +91,21 @@ def test_spelling_columns(client: TestClient):
         assert c["match_depth"] == 0
 
 
+def test_spelling_columns_rank_by_shared_letters(client: TestClient):
+    body = _post(
+        client, slots=[FRONT_SLOT], match="prefix", prefix_mode="spelling", min_prefix_letters=3, sources=["dictionary"],
+        limit=100,
+    )
+    column = body["slots"][0]["candidates"]
+    rows = [(c["text"], c["prefix_letters"], c["score"]) for c in column]
+    assert rows[0][0] == "confidential"  # "conf" with every member; the rest share "con"
+    shared = [r[1] for r in rows]
+    assert shared == sorted(shared, reverse=True)
+    for (_, a_shared, a_score), (_, b_shared, b_score) in zip(rows, rows[1:]):
+        if a_shared == b_shared:
+            assert a_score >= b_score
+
+
 def test_offsets_page_a_prefix_column(client: TestClient):
     full = _post(client, slots=[FRONT_SLOT], match="prefix", min_score=0.5, limit=100)["slots"][0]
     page = _post(client, slots=[FRONT_SLOT], match="prefix", min_score=0.5, limit=1, offsets={"f": 1})["slots"][0]

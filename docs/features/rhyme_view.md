@@ -259,8 +259,8 @@ Prefix mode (`match="prefix"`, [rhyme_map.md](./rhyme_map.md#prefix-indexes-and-
 every source also implements `suggest_prefix(anchors, query: PrefixQuery, limit, exclude)`. The
 dictionary registry entry holds the rhyme index and the `PrefixIndexes` (`FrontIndex` + `SpellingIndex`)
 over the same units under the same `(dialect digest, include_rare)` key; `NotesSource` builds whichever
-index a request needs, lazily. Prefix candidates share a front with every anchor and carry the weakest
-anchor's score; spelling candidates carry `prefix_letters`.
+index a request needs, lazily. As in rhyme mode, a prefix candidate needs one anchor and carries the
+best anchor's score and id; spelling candidates carry `prefix_letters` and rank by it first.
 
 ### Snippet storage
 
@@ -393,8 +393,9 @@ Semantics:
   carries its `band`; `similarity` is null unless `order_applied` is `"meaning"`.
 - `match` / `prefix_mode` / `min_prefix_letters` (defaults `"rhyme"` / `"sound"` / 3): `match="prefix"`
   returns words sharing a front (sound: front scorer at `k`, `min_score` applies; spelling: at least
-  `min_prefix_letters` shared leading letters, `min_score` unused) with **every** anchor, scored by the
-  weakest; note candidates are single words (`note:<snippet>:<line>:<i>-<i+1>`). Sources, tag filter,
+  `min_prefix_letters` shared leading letters, `min_score` unused) with **at least one** anchor, scored
+  by the best one (as rhyme mode); spelling ranks by shared letters first, then `spelling_score` (which
+  is still the `score` and sets the `band`, so meaning order bands by it); note candidates are single words (`note:<snippet>:<line>:<i>-<i+1>`). Sources, tag filter,
   `order`, paging, `slot` / `fits_slot` behave as in rhyme mode; `rhythm_fit` is ignored
   (`rhythm_applied` false). The response echoes `match` / `prefix_mode` (left off the wire at their
   defaults); spelling candidates carry `prefix_letters`. See

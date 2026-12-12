@@ -120,14 +120,24 @@ def rank_slot(
     front: bool = False,
 ) -> list[Ranked]:
     """Drop units whose text is or ends with (prefix mode: starts with) a member's text, keep one
-    span per note line, then rank: score, mean member score, match depth, notes before dictionary, id."""
+    span per note line, then rank: shared prefix letters (spelling prefix only), score, mean member
+    score, match depth, notes before dictionary, id."""
     member_words = [_words(m.unit.text) for m in slot.members]
     repeats = repeats_member_front if front else repeats_member
     fit = Slot(syllable_count=slot.syllable_count, stress=slot.stress)
     kept_notes = _dedupe_note_lines([c for c in notes if not repeats(c.unit.text, member_words)], fit)
     ranked = [Ranked(c, "notes") for c in kept_notes]
     ranked += [Ranked(c, "dictionary") for c in dictionary if not repeats(c.unit.text, member_words)]
-    ranked.sort(key=lambda r: (-r.found.score, -r.found.mean, -r.found.match_depth, _source_rank(r.source), r.found.unit.id))
+    ranked.sort(
+        key=lambda r: (
+            -(r.found.prefix_letters or 0),
+            -r.found.score,
+            -r.found.mean,
+            -r.found.match_depth,
+            _source_rank(r.source),
+            r.found.unit.id,
+        )
+    )
     return ranked
 
 

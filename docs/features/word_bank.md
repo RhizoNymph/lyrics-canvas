@@ -264,8 +264,9 @@ Cost: 1000 random common words, `k = 2`, take about 2 s in the worker thread (ab
   letters, letter strings differ), score `spelling_score`, `match_depth = 0`, `prefix_letters` = the
   shared letters. `min_score` is not used, and no pronunciation is needed (an unpronounceable anchor
   still matches by letters; its `anchor` echo has an empty `rhyme_key`).
-- Same exclusions (the anchor word, or a word equal to the typed text ignoring case), sort (score,
-  match depth, shared letters, lower(text), id), `order` and `limit` as rhyme mode. Every bank word is
+- Same exclusions (the anchor word, or a word equal to the typed text ignoring case), sort (shared
+  letters, score, match depth, lower(text), id: for "confidently", confident, confidence, Conference,
+  con), `order` and `limit` as rhyme mode; meaning order bands by `spelling_score`. Every bank word is
   scored directly (no index). The response echoes `match` / `prefix_mode`, left off the wire at their
   defaults. Families are unchanged.
 

@@ -65,8 +65,10 @@ def test_confidence_samples(dictionary: DictionarySource):
     sound_texts = [c.unit.text for c in sound]
     assert "confidence" not in sound_texts and "confident" in sound_texts
     assert all(c.score.score >= 0.5 for c in sound)
-    # spelling_score = shared / shorter: "con" is all prefix (1.0), then confident (8/9), confidential (8/10)
-    assert [c.unit.text for c in spelling][:3] == ["con", "confident", "confidential"]
+    # most shared letters first ("confide" + n), spelling_score next (8/9 before 8/10), then id
+    assert [c.unit.text for c in spelling][:4] == ["confident", "confidential", "confidentiality", "confidently"]
+    shared = [c.prefix_letters for c in spelling]
+    assert shared == sorted(shared, reverse=True)
     assert all(c.unit.text.startswith("con") and c.prefix_letters and c.prefix_letters >= 3 for c in spelling)
 
 

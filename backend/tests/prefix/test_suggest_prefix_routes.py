@@ -91,16 +91,39 @@ def test_spelling_ignores_min_score(client: TestClient):
     assert "rain" in [c["text"] for c in low["candidates"]]
 
 
-def test_every_anchor_must_share_the_front(client: TestClient):
-    one = _post(client, anchors=[_text("confidence")], match="prefix", k=1, min_score=0.5, limit=100)
-    two = _post(client, anchors=[_text("confidence"), _text("constantly")], match="prefix", k=1, min_score=0.5, limit=100)
-    both = {c["text"] for c in two["candidates"]}
-    assert both <= {c["text"] for c in one["candidates"]}
-    for c in two["candidates"]:
-        scores = [_front(a, c["text"], 1) for a in ("confidence", "constantly")]
-        assert c["score"] == pytest.approx(min(scores))
-    none = _post(client, anchors=[_text("confidence"), _text("rain")], match="prefix", k=1, min_score=0.5)
-    assert none["candidates"] == []
+def test_any_anchor_matches_and_the_best_one_scores(client: TestClient):
+    """As in rhyme mode: at least one anchor, the best anchor's score and id."""
+    anchors = ("confidence", "rain")
+    body = _post(client, anchors=[_text(a) for a in anchors], match="prefix", k=2, min_score=0.5, limit=100)
+    ids = {a["text"]: a["id"] for a in body["anchors"]}
+    texts = {c["text"] for c in body["candidates"]}
+    assert {"confident", "rainbow"} <= texts
+    assert not {"confidence", "rain"} & texts
+    for c in body["candidates"]:
+        scores = {a: _front(a, c["text"], 2) for a in anchors}
+        best = max(anchors, key=lambda a: scores[a])
+        assert c["score"] == pytest.approx(scores[best])
+        assert c["best_anchor_id"] == ids[best]
+    one = _post(client, anchors=[_text("confidence")], match="prefix", k=2, min_score=0.5, limit=100)
+    assert {c["text"] for c in one["candidates"]} < texts
+
+
+def test_spelling_ranks_by_shared_letters(client: TestClient):
+    body = _post(
+        client, anchors=[_text("confidently")], match="prefix", prefix_mode="spelling", min_prefix_letters=3,
+        sources=["dictionary"], limit=100,
+    )
+    rows = [(c["text"], c["prefix_letters"], c["score"]) for c in body["candidates"]]
+    # confident and confidential share 9 letters (scores 1.0, 0.75), confidence 8, conference 4, "con" words 3
+    assert [(r[0], r[1]) for r in rows[:3]] == [("confident", 9), ("confidential", 9), ("confidence", 8)]
+    shared = [r[1] for r in rows]
+    assert shared == sorted(shared, reverse=True)
+    # within equal shared letters, spelling_score decides
+    for (_, a_shared, a_score), (_, b_shared, b_score) in zip(rows, rows[1:]):
+        if a_shared == b_shared:
+            assert a_score >= b_score
+    # bands still come from spelling_score
+    assert all(c["band"] == band_of(c["score"]) for c in body["candidates"])
 
 
 def test_snippet_anchor_excludes_itself_and_rhythm_is_ignored(client: TestClient):
@@ -127,6 +150,16 @@ def test_paging(client: TestClient):
     page = _post(client, anchors=[_text("confidence")], match="prefix", min_score=0.5, limit=2, offset=1)
     assert page["total"] == full["total"]
     assert [c["id"] for c in page["candidates"]] == [c["id"] for c in full["candidates"][1:3]]
+
+
+def test_spelling_meaning_order_bands_by_spelling_score(client: TestClient):
+    body = _post(
+        client, anchors=[_text("confidently")], match="prefix", prefix_mode="spelling", min_prefix_letters=3,
+        order="meaning", limit=100,
+    )
+    assert body["order_applied"] == "meaning"
+    ranks = [BAND_RANK[c["band"]] for c in body["candidates"]]
+    assert ranks == sorted(ranks)
 
 
 def test_meaning_order(client: TestClient):

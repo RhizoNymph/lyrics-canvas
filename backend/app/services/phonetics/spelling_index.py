@@ -3,7 +3,8 @@
 A sorted list of ``(spelling_letters(unit.text), unit_id)``, built once and read-only after, so
 it is safe to share across worker threads. A query bisects to the entries starting with the
 anchor's first ``min_prefix_letters`` letters and keeps those whose letters differ from the
-anchor's (``front.spelling_match``). Ranked by ``spelling_score`` desc, shared letters desc, id.
+anchor's (``front.spelling_match``). Ranked by shared letters desc, ``spelling_score`` desc, id: a
+longer common prefix is the stronger idea, even when a short word is all prefix ("con" scores 1.0).
 """
 
 from __future__ import annotations
@@ -62,5 +63,5 @@ class SpellingIndex:
                 continue
             shared = spelling_prefix(anchor, letters)
             hits.append(SpellingHit(unit_id=uid, shared=shared, score=shared / min(len(anchor), len(letters))))
-        hits.sort(key=lambda h: (-h.score, -h.shared, h.unit_id))
+        hits.sort(key=lambda h: (-h.shared, -h.score, h.unit_id))
         return hits[:limit]

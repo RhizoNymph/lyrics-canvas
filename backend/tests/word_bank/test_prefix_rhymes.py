@@ -53,3 +53,9 @@ def test_spelling_needs_no_pronunciation():
         ("rainbow", 4, spelling_score("rainy", "rainbow")),
     ]
     assert rank_prefix("cat", None, WORDS, SoundPrefix(min_score=0.0), limit=10) == []
+
+
+def test_spelling_orders_by_shared_letters_before_score():
+    found = rank_prefix("confidential", None, WORDS, SpellingPrefix(min_letters=3), limit=10)
+    assert [(m.word.text, m.prefix_letters) for m in found] == [("confident", 9), ("Conference", 4), ("con", 3)]
+    assert found[1].score < found[2].score == 1.0  # Conference (4/10) before con (3/3)

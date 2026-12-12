@@ -38,7 +38,8 @@ def _brute(units: list[Unit], text: str, min_letters: int, exclude: frozenset[st
         for u in units
         if u.id not in exclude and spelling_match(text, u.text, min_letters)
     ]
-    found.sort(key=lambda item: (-item[2], -item[1], item[0]))
+    # shared letters first (longer common prefix = stronger idea), then spelling_score, then id
+    found.sort(key=lambda item: (-item[1], -item[2], item[0]))
     return found
 
 

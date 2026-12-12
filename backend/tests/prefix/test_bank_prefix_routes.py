@@ -90,6 +90,14 @@ def test_spelling_prefix(bank: TestClient):
     assert _texts(body)[0] == "rain"  # 4 of 4 letters: score 1.0
 
 
+def test_spelling_ranks_by_shared_letters(bank: TestClient):
+    body = _post(bank, text="confidently", match="prefix", prefix_mode="spelling", min_prefix_letters=3)
+    rows = [(m["word"]["text"], m["prefix_letters"]) for m in body["matches"]]
+    # con scores 1.0 (all of it is prefix) but shares only 3 letters, so it comes last
+    assert rows == [("confident", 9), ("confidence", 8), ("Conference", 4), ("con", 3)]
+    assert [m["band"] for m in body["matches"]] == [band_of(m["score"]) for m in body["matches"]]
+
+
 def test_spelling_ignores_min_score_and_works_without_a_pronunciation(bank: TestClient):
     body = _post(bank, text="rainbows", match="prefix", prefix_mode="spelling", min_prefix_letters=3, min_score=1.0)
     assert set(_texts(body)) == {"rain", "rainbow", "raining"}

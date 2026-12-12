@@ -190,12 +190,14 @@ class PrefixMatch:            # scores[i] = score against anchor i; prefix_lette
     unit: Unit; scores: tuple[RhymeScore, ...]; prefix_letters: int | None
     weakest: int              # property: index of the lowest score (first on ties)
 
-def common_front(indexes, anchors, query, exclude=frozenset(), limit=5000) -> list[PrefixMatch]
+def common_front(indexes, anchors, query, exclude=frozenset(), limit=5000) -> list[PrefixMatch]  # every anchor
+def anchor_front(indexes, anchor, query, limit, exclude) -> dict[str, tuple[RhymeScore, int | None]]  # one anchor
+def prefix_rank_key(score, prefix_letters) -> tuple[int, float, int]  # shared letters, score, depth
 def front_k(anchor: Unit, query: SoundPrefix) -> int
 ```
 
-`common_front` queries each anchor (5000 hits each), keeps the units every anchor returned (like
-`slot_candidates`), and drops the anchors themselves, `exclude` ids and units whose text equals an
+`common_front` (pattern slots) queries each anchor (5000 hits each), keeps the units every anchor
+returned (like `slot_candidates`), and drops the anchors themselves, `exclude` ids and units whose text equals an
 anchor's text ignoring case. A spelling hit is a `RhymeScore(score=spelling_score, match_depth=0,
 alignment=())`.
 
@@ -236,7 +238,8 @@ class SpellingIndex:
 
 `bisect_left` on the anchor's first `min_prefix_letters` letters, scan while entries start with them,
 keep `spelling_match(anchor, letters, min)` (so identical letter strings, "can't" / "cant", never
-match), score `shared / min(len)`. Sorted by score desc, shared desc, id. An anchor with fewer letters
+match), score `shared / min(len)`. Sorted by shared desc, score desc, id (see
+[Spelling order and meaning order](#spelling-order-and-meaning-order)). An anchor with fewer letters
 than the minimum has no hits. Units are spelled from their whole text (a multi-word unit's letters run
 across its words).
 
@@ -254,8 +257,11 @@ across its words).
   same detection spans as rhyme mode) once per request, in the worker thread.
 
 `CandidateSource` gains `suggest_prefix(anchors, query, limit, exclude)`;
-`sources.base.suggest_prefix_from_indexes` makes one `Candidate` per `PrefixMatch` with the weakest
-anchor's score and id (`best_anchor_id`) and `Candidate.prefix_letters`.
+`sources.base.suggest_prefix_from_indexes` mirrors `suggest_from_index`: it queries each anchor
+(`anchor_front`) and keeps, per unit, the **best** anchor by `prefix_rank_key` (shared letters, score,
+match depth; the first anchor on ties) as the candidate's score, `prefix_letters` and `best_anchor_id`.
+Anchors, `exclude` ids and texts equal to an anchor's are dropped; ranked by shared letters, score,
+match depth, id.
 
 ### `/api/nlp/rhyme-suggest` with `match="prefix"`
 
@@ -267,10 +273,10 @@ anchor's score and id (`best_anchor_id`) and `Candidate.prefix_letters`.
 3. Notes: the tag-filtered records become **one-word units** (`note_word_units`:
    `note:<snippet>:<line>:<i>-<i+1>`, `word_end` set, grid slice of that word), skipping the anchor
    lines. A front belongs to a word, not to a line suffix.
-4. Each source runs `suggest_prefix` in the worker thread: candidates share a front with **every**
-   anchor, scored by the weakest one.
+4. Each source runs `suggest_prefix` in the worker thread: as in rhyme mode, a candidate shares a
+   front with **at least one** anchor and is scored by the best one (`best_anchor_id`).
 5. The rest is the rhyme pipeline: drop texts equal to an anchor's, one candidate per note line
-   (`dedupe_note_suffixes`), `rank` (score, match depth, `prefix_letters`, notes first, context tags,
+   (`dedupe_note_suffixes`), `rank` (`prefix_letters`, score, match depth, notes first, context tags,
    id), `order` (rhyme or meaning bands), paging, `total`.
 6. Candidates carry `prefix_letters` (spelling); the response echoes `match` / `prefix_mode`.
 
@@ -284,7 +290,8 @@ when `"notes"` is a source; `line_matches == []`, `line_match_total == 0`) and a
 with `SoundPrefix(min_score, k=front_k)` (None: each member's own front length, `min(4, syllables)`) or
 the spelling query, as `SlotCandidate(unit, scores, prefix_letters)`. `rank_slot(..., front=True)`
 drops units whose text is or **starts with** a member's text (`repeats_member_front`), keeps one span
-per note line and ranks as in rhyme mode. Ordering, offsets, paging and `member_scores` are unchanged.
+per note line and ranks by shared letters (spelling), then as in rhyme mode. Members are still all
+required and the weakest member scores. Ordering, offsets, paging and `member_scores` are unchanged.
 Slots whose members share no front get an empty column.
 
 ### `/api/word-bank/rhymes` with `match="prefix"`
@@ -293,9 +300,26 @@ Slots whose members share no front get an empty column.
 scores every bank word (a bank is small; no index): sound = `front_score(anchor, word, k)` with
 `k = req.k` (needs both pronunciations; `min_score` applies, score > 0), spelling = `spelling_match` /
 `spelling_score` (letters only, so an anchor or word without a pronunciation can still match). Same
-exclusions as rhyme mode (the anchor word id, or an equal typed text). Sorted by score, match depth,
-shared letters, lower(text), id; `order="meaning"` and `limit` as in rhyme mode. Matches carry
+exclusions as rhyme mode (the anchor word id, or an equal typed text). Sorted by shared letters, score,
+match depth, lower(text), id; `order="meaning"` and `limit` as in rhyme mode. Matches carry
 `prefix_letters`; the response echoes `match` / `prefix_mode`.
+
+### Spelling order and meaning order
+
+Spelling results rank by **shared letters first** (most first), then `spelling_score`, then the usual
+tiebreaks (rhyme-suggest: match depth, notes first, context tags, id; pattern: mean member score,
+match depth, notes first, id; word bank: lower(text), id). `score` and `band` still come from
+`spelling_score` (shared / shorter word), so in rhyme order a row's band can be better than the band of
+the row above it: for "confidently", confident (9 letters, 1.0, perfect) and confidential (9, 0.75,
+near) come before confidence (8, 0.8, near), and "con" (3 letters, 1.0, perfect) comes last. Sound
+prefix candidates have no shared letters (0), so they keep score-first order.
+
+`order="meaning"` is unchanged and reads the bands: the first `MEANING_POOL` (1500) rows of the
+shared-letters order are grouped by band of `spelling_score` (perfect first), then by similarity. So in
+meaning order a short word that is all prefix ("con", "cone" for "confidence") sits in the perfect band
+above long shared prefixes in the strong / near bands; within a band, meaning decides. This is
+intended: meaning order is "band, then meaning" for every mode, and the pool still favours the longest
+shared prefixes. Tests check that spelling meaning rows are band-sorted.
 
 ### Measured (warm dictionary index, 27k common words, laptop, 2026-12-12)
 
@@ -312,8 +336,9 @@ shared letters, lower(text), id; `order="meaning"` and `limit` as in rhyme mode.
 
 Samples for "confidence" (dictionary, limit 15): sound k=2 -> conference, conferences, confident,
 confidential, confidentiality, confidently, confirmation, confiscated (1.0), convent, conversation, ...
-(0.959); spelling 3 letters -> con (3, score 1.0), confident (8), confidential (8), confidentiality,
-confidently, cone, cong, conn, cons, confirm (5), confer (4), confined, ...
+(0.959); spelling 3 letters (shared letters) -> confident, confidential, confidentiality, confidently
+(8), confirm, confined, confines, confirms, configure, confirmed, configuration, configurations,
+configured, confinement, confirmation (5).
 
 ## Rhyme map
 
@@ -536,8 +561,11 @@ sets list.
   `SpellingIndex.query` equals brute-force `spelling_match` (tests over word lists and the dictionary).
 - The dictionary prefix indexes share the rhyme index's cache key and entry, and are built off the
   event loop; a rhyme request never builds prefix indexes (notes) and vice versa.
-- Prefix candidates share a front with every anchor (rhyme-suggest) or slot member (pattern), scored by
-  the weakest; spelling `prefix_letters` is the fewest letters shared with any of them.
+- Rhyme-suggest prefix candidates share a front with at least one anchor, scored by (and pointing at)
+  the best one; pattern prefix candidates share a front with every slot member, scored by the weakest,
+  and their spelling `prefix_letters` is the fewest letters shared with any member.
+- Spelling results are ordered by shared letters first in rhyme order; `score` / `band` are always
+  `spelling_score` / `band_of(spelling_score)`.
 - Map: every grid cell belongs to at most one group; every group has >= 2 members and a band of
   perfect / strong / near; `colour` = response position < 24; members in reading order; two members
   never end in the same word (rhyme) or start with the same word (sound prefix).
@@ -580,17 +608,18 @@ Expected overlaps: 2 and 3 both touch `services/rhyme_pattern/suggest.py` and
 
 ## Decisions made on the prefix backend branch
 
-- **Every anchor, weakest score** in rhyme-suggest prefix mode, as the contract says. Rhyme mode itself
-  keeps "at least one anchor, best score" (the contract's "as rhyme does" matches pattern slots, not
-  rhyme-suggest). `best_anchor_id` is the weakest anchor, as pattern candidates report their weakest
-  member.
+- **Any anchor, best score** in rhyme-suggest prefix mode, mirroring rhyme mode ("at least one anchor,
+  best score", `best_anchor_id` = that anchor). Coordinator decision after review; the contract's first
+  text said "every anchor, weakest" and was corrected. Pattern slots keep every member and the weakest.
 - **Notes are single words in rhyme-suggest prefix mode** (`note_word_units`), not line suffixes: a
   suffix candidate would show the rest of the line. One word per note line is kept, as rhyme mode keeps
   one suffix per line. Pattern prefix columns use the same detection spans as rhyme columns (1..2
   words), dropping spans that start with a member's text.
-- **Spelling ignores `min_score`** everywhere (min_prefix_letters is its threshold), as the map does;
-  spelling ranks by `spelling_score` (shared / shorter), so a short full-prefix word ("con" for
-  "confidence") ranks first, then shared letters break ties.
+- **Spelling ignores `min_score`** everywhere (min_prefix_letters is its threshold), as the map does.
+- **Spelling ranks by shared letters first** (coordinator decision after review): ranking by
+  `spelling_score` put "con" / "cone" / "cong" above "confident" for "confidence", backwards for lyric
+  ideas. Score and band values are unchanged; meaning order still bands by them (see
+  [Spelling order and meaning order](#spelling-order-and-meaning-order)).
 - **Request `weights` do not apply to prefix mode**: they are rhyme weights (vowel, coda, onset with a
   low onset weight); the front scorer always uses `DEFAULT_FRONT_WEIGHTS`. The dialect map applies.
 - **Pattern front depth** without a slot `k`: each member's own `min(4, syllables)`.

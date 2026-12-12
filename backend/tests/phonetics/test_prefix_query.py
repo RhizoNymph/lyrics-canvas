@@ -86,20 +86,45 @@ def test_spelling_multi_anchor_takes_the_fewest_letters(indexes: PrefixIndexes):
     assert by_text["rainbow"].prefix_letters == 3  # "rai" with rail, "rain" with rainy
 
 
-def test_notes_source_suggest_prefix_ranks_by_weakest_anchor():
+def test_notes_source_suggest_prefix_takes_the_best_anchor():
+    """Like rhyme mode: a candidate needs one anchor; it is scored by (and points at) the best one."""
     units = [_unit(w) for w in WORDS]
     source = NotesSource(units, DEFAULT_DIALECT_MAP)
-    a, b = _anchor("confidence"), _anchor("conference")
+    a, b = _anchor("confidence"), _anchor("rainy")
     found = source.suggest_prefix([a, b], SoundPrefix(min_score=0.5, k=2), limit=100, exclude=frozenset())
     assert found and all(c.source == "notes" for c in found)
+    texts = {c.unit.text for c in found}
+    assert {"confident", "rain", "rainbow"} <= texts  # one anchor each
     keys = [(-c.score.score, -c.score.match_depth, c.unit.id) for c in found]
     assert keys == sorted(keys)
     for c in found:
         scores = [front_score(x.effective_pronunciation, c.unit.effective_pronunciation, 2) for x in (a, b)]
-        weakest = min(range(2), key=lambda i: (scores[i].score, i))
-        assert c.score == scores[weakest]
-        assert c.best_anchor_id == (a, b)[weakest].id
+        best = max(range(2), key=lambda i: (scores[i].score, scores[i].match_depth, -i))
+        assert c.score == scores[best]
+        assert c.best_anchor_id == (a, b)[best].id
     assert len(source.suggest_prefix([a], SoundPrefix(min_score=0.5, k=2), limit=2, exclude=frozenset())) == 2
+
+
+def test_suggest_prefix_never_returns_an_anchor_or_its_text():
+    source = NotesSource([_unit(w) for w in WORDS], DEFAULT_DIALECT_MAP)
+    anchors = [_unit("confident"), _anchor("Rainy")]
+    found = source.suggest_prefix(anchors, SoundPrefix(min_score=0.3, k=1), limit=100, exclude=frozenset())
+    texts = {c.unit.text for c in found}
+    assert "confident" not in texts and "rainy" not in texts
+    assert "confidence" in texts and "rain" in texts
+
+
+def test_spelling_ranks_by_shared_letters_and_best_anchor():
+    source = NotesSource([_unit(w) for w in WORDS], DEFAULT_DIALECT_MAP)
+    found = source.suggest_prefix(
+        [_anchor("confidently"), _anchor("raid")], SpellingPrefix(min_letters=3), limit=100, exclude=frozenset()
+    )
+    rows = [(c.unit.text, c.prefix_letters) for c in found]
+    # confident 9 letters, confidence 8, confidants 6 ("confid"), conference 4, then 3-letter matches
+    assert rows[:4] == [("confident", 9), ("confidence", 8), ("confidants", 6), ("conference", 4)]
+    shared = [letters for _, letters in rows]
+    assert shared == sorted(shared, reverse=True)
+    assert ("rain", 3) in rows and ("radio", 2) not in rows
 
 
 def test_notes_source_spelling_sets_prefix_letters():

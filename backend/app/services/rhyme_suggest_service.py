@@ -211,14 +211,14 @@ def _source_rank(source: str) -> int:
 
 
 def rank(candidates: Sequence[Candidate], context_tags: frozenset[str]) -> list[Candidate]:
-    """Best anchor score, match depth, shared prefix letters (spelling), notes before dictionary,
-    shared context tags, id."""
+    """Shared prefix letters (spelling prefix only; 0 otherwise), best anchor score, match depth,
+    notes before dictionary, shared context tags, id."""
     return sorted(
         candidates,
         key=lambda c: (
+            -(c.prefix_letters or 0),
             -c.score.score,
             -c.score.match_depth,
-            -(c.prefix_letters or 0),
             _source_rank(c.source),
             -len(context_tags.intersection(c.unit.tags)),
             c.unit.id,

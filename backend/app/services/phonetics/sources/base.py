@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol, Sequence
 
 from app.services.phonetics.index import RhymeIndex
-from app.services.phonetics.prefix import PrefixIndexes, PrefixQuery, common_front
+from app.services.phonetics.prefix import PREFIX_SOURCE_LIMIT, PrefixIndexes, PrefixQuery, anchor_front, prefix_rank_key
 from app.services.phonetics.score import RhymeScore, ScoreWeights
 from app.services.phonetics.types import Unit
 
@@ -67,19 +67,22 @@ def suggest_prefix_from_indexes(
     limit: int,
     exclude: frozenset[str],
 ) -> list[Candidate]:
-    """Units sharing a front with every anchor, scored by the weakest anchor (its id is the
-    candidate's ``best_anchor_id``), ranked like ``suggest_from_index``, capped at ``limit``."""
-    found: list[Candidate] = []
-    for match in common_front(indexes, anchors, query, exclude, limit):
-        weakest = match.weakest
-        found.append(
-            Candidate(
-                unit=match.unit,
-                score=match.scores[weakest],
-                best_anchor_id=anchors[weakest].id,
-                source=name,
-                prefix_letters=match.prefix_letters,
-            )
-        )
-    found.sort(key=lambda c: (-c.score.score, -c.score.match_depth, -(c.prefix_letters or 0), c.unit.id))
-    return found[:limit]
+    """Like ``suggest_from_index``: query each anchor, keep each unit's best anchor (most shared
+    letters, then score, then match depth; the first anchor on ties) as its score and
+    ``best_anchor_id``. Never the anchors, ``exclude`` ids, or a text equal to an anchor's (ignoring
+    case). Ranked by shared letters, score, match depth, id; capped at ``limit``."""
+    excluded = exclude | {a.id for a in anchors}
+    anchor_texts = {a.text.lower() for a in anchors}
+    best: dict[str, Candidate] = {}
+    for anchor in anchors:
+        hits = anchor_front(indexes, anchor, query, min(limit, PREFIX_SOURCE_LIMIT), excluded)
+        for unit_id, (score, shared) in hits.items():
+            current = best.get(unit_id)
+            if current is not None and prefix_rank_key(score, shared) <= prefix_rank_key(current.score, current.prefix_letters):
+                continue
+            unit = indexes.get(unit_id)
+            if unit is None or unit.text.lower() in anchor_texts:
+                continue
+            best[unit_id] = Candidate(unit=unit, score=score, best_anchor_id=anchor.id, source=name, prefix_letters=shared)
+    ranked = sorted(best.values(), key=lambda c: (-(c.prefix_letters or 0), -c.score.score, -c.score.match_depth, c.unit.id))
+    return ranked[:limit]

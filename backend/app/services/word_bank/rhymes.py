@@ -86,8 +86,8 @@ def rank_prefix(
 ) -> list[RhymeMatch]:
     """Bank words sharing a front with the anchor: ``front_score`` at ``query.k`` (sound, needs
     pronunciations, ``min_score`` applies) or ``spelling_match`` (spelling, letters only). Skips the
-    word ``exclude_id`` and any word equal to ``exclude_text`` ignoring case. Sorted by score desc,
-    match_depth desc, shared letters desc, lower(text), id."""
+    word ``exclude_id`` and any word equal to ``exclude_text`` ignoring case. Sorted by shared letters
+    desc (spelling; 0 for sound), score desc, match_depth desc, lower(text), id."""
     if limit < 1:
         raise ValueError(f"limit must be positive, got {limit}")
     excluded_text = exclude_text.lower() if exclude_text is not None else None
@@ -98,5 +98,5 @@ def rank_prefix(
         found = _prefix_match(anchor_text, anchor, word, query)
         if found is not None:
             matches.append(found)
-    matches.sort(key=lambda m: (-m.score, -m.match_depth, -(m.prefix_letters or 0), m.word.sort_key, m.word.id))
+    matches.sort(key=lambda m: (-(m.prefix_letters or 0), -m.score, -m.match_depth, m.word.sort_key, m.word.id))
     return matches[:limit]

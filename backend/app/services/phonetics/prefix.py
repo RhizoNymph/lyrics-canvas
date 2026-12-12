@@ -2,8 +2,9 @@
 
 ``PrefixQuery`` is the typed form of a request's ``match="prefix"`` options: ``SoundPrefix``
 (front scorer, ``min_score`` and depth ``k``) or ``SpellingPrefix`` (leading letters only).
-``common_front`` returns the units sharing a front with **every** anchor, with each anchor's score;
-callers rank them by the weakest anchor score, as pattern slots do.
+``common_front`` returns the units sharing a front with **every** anchor, with each anchor's score
+(pattern slots rank them by the weakest member). ``anchor_front`` is one anchor's hits; rhyme-suggest
+keeps, per unit, the best anchor (``sources.base.suggest_prefix_from_indexes``), as rhyme mode does.
 """
 
 from __future__ import annotations
@@ -79,13 +80,19 @@ def base_pronunciation(unit: Unit) -> Pronunciation:
     return unit.pronunciation_override if unit.pronunciation_override is not None else unit.pronunciation
 
 
+def prefix_rank_key(score: RhymeScore, prefix_letters: int | None) -> tuple[int, float, int]:
+    """Bigger is better: shared letters (spelling; 0 for sound), then score, then match depth."""
+    return (prefix_letters or 0, score.score, score.match_depth)
+
+
 def front_k(anchor: Unit, query: SoundPrefix) -> int:
     return query.k if query.k is not None else max(1, min(MAX_K, anchor.syllable_count))
 
 
-def _per_anchor(
+def anchor_front(
     indexes: PrefixIndexes, anchor: Unit, query: PrefixQuery, limit: int, exclude: frozenset[str]
 ) -> dict[str, tuple[RhymeScore, int | None]]:
+    """One anchor's hits: unit id -> (score, shared letters for spelling else None)."""
     match query:
         case SoundPrefix(min_score=min_score):
             hits = indexes.front.query(
@@ -113,7 +120,7 @@ def common_front(
     anchor_texts = {a.text.lower() for a in anchors}
     per_anchor: list[dict[str, tuple[RhymeScore, int | None]]] = []
     for anchor in anchors:
-        per_anchor.append(_per_anchor(indexes, anchor, query, limit, excluded))
+        per_anchor.append(anchor_front(indexes, anchor, query, limit, excluded))
         if not per_anchor[-1]:
             return []
     common = set(per_anchor[0]).intersection(*per_anchor[1:])
