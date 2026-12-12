@@ -17,6 +17,41 @@ export const STRESS_PATTERN = /^[012]+$/;
 export const RHYME_PAGE_SIZE = 40;
 export const RHYME_MAX_LIMIT = 100;
 
+// ---- Match options (docs/features/rhyme_map.md#match-options) ----
+
+/** Rhyme (tails) or prefix (fronts). */
+export type MatchKind = 'rhyme' | 'prefix';
+/** Prefix by sound (first syllables) or by spelling (leading letters). */
+export type PrefixMode = 'sound' | 'spelling';
+
+export const MATCH_KINDS: readonly MatchKind[] = ['rhyme', 'prefix'];
+export const PREFIX_MODES: readonly PrefixMode[] = ['sound', 'spelling'];
+export const DEFAULT_MATCH: MatchKind = 'rhyme';
+export const DEFAULT_PREFIX_MODE: PrefixMode = 'sound';
+export const MIN_PREFIX_LETTERS = 2;
+export const MAX_PREFIX_LETTERS = 8;
+export const DEFAULT_PREFIX_LETTERS = 3;
+
+/**
+ * Flat match fields shared by rhyme-suggest, pattern suggest, word bank rhymes and rhyme-map requests.
+ * Each may be omitted for the server default (`rhyme`, `sound`, 3). `prefix_mode` is ignored for rhyme;
+ * `min_prefix_letters` (2..8) only applies to spelling.
+ */
+export interface MatchOptions {
+  match?: MatchKind;
+  prefix_mode?: PrefixMode;
+  min_prefix_letters?: number;
+}
+
+/**
+ * Match options as applied, echoed at the top level of a response. The server leaves defaults off the
+ * wire: absent `match` = "rhyme", absent `prefix_mode` = "sound".
+ */
+export interface MatchEcho {
+  match?: MatchKind;
+  prefix_mode?: PrefixMode;
+}
+
 export interface RhymeSyllable {
   onset: string[];
   nucleus: string;
@@ -73,6 +108,8 @@ export interface RhymeCandidate extends RhymeUnit {
    * snippet's staff) when rhythm fit was applied; null otherwise. Optional like `band`.
    */
   rhythm_fit?: number | null;
+  /** Shared leading letters; set only for match "prefix" with prefix_mode "spelling", null otherwise. */
+  prefix_letters?: number | null;
 }
 
 /** Why a requested rhythm fit was not applied: the anchor snippet has no score, or a slot syllable is unplaced. */
@@ -139,7 +176,7 @@ export interface DerivedFrom {
   anchor_text: string;
 }
 
-export interface RhymeSuggestRequest {
+export interface RhymeSuggestRequest extends MatchOptions {
   canvas_id: string;
   anchors: AnchorRef[];
   context: AnchorRef[];
@@ -167,7 +204,7 @@ export interface RhymeSuggestRequest {
   rhythm_fit?: true;
 }
 
-export interface RhymeSuggestResponse {
+export interface RhymeSuggestResponse extends MatchEcho {
   anchors: RhymeUnit[];
   candidates: RhymeCandidate[];
   total: number;

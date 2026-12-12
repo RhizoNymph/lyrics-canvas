@@ -136,6 +136,35 @@ enum class RhymeBand {
     @SerialName("loose") LOOSE,
 }
 
+/** Rhyme (tails) or prefix (fronts): the `match` field (docs/features/rhyme_map.md#match-options). */
+@Serializable
+enum class MatchKind {
+    @SerialName("rhyme") RHYME,
+    @SerialName("prefix") PREFIX,
+    ;
+
+    /** The request field: null for [RHYME] (the server's default, so the field is omitted). */
+    val requestValue: MatchKind? get() = takeIf { it == PREFIX }
+}
+
+/** Prefix by sound (first syllables) or by spelling (leading letters): the `prefix_mode` field. */
+@Serializable
+enum class PrefixMode {
+    @SerialName("sound") SOUND,
+    @SerialName("spelling") SPELLING,
+    ;
+
+    /** The request field: null for [SOUND] (the server's default, so the field is omitted). */
+    val requestValue: PrefixMode? get() = takeIf { it == SPELLING }
+}
+
+/** Bounds of `min_prefix_letters` (spelling prefix mode only). */
+object PrefixLimits {
+    const val MIN_LETTERS: Int = 2
+    const val MAX_LETTERS: Int = 8
+    const val DEFAULT_LETTERS: Int = 3
+}
+
 /** Body of `POST /api/nlp/rhyme-suggest`. */
 @Serializable
 data class RhymeSuggestRequest(
@@ -162,6 +191,12 @@ data class RhymeSuggestRequest(
      * [order], so the body is unchanged for a server without the field).
      */
     @SerialName("rhythm_fit") val rhythmFit: Boolean? = null,
+    /** [MatchKind.PREFIX] for fronts; null (omitted) = the server default rhyme. */
+    val match: MatchKind? = null,
+    /** Prefix mode when [match] is prefix; null (omitted) = the server default sound. */
+    @SerialName("prefix_mode") val prefixMode: PrefixMode? = null,
+    /** Spelling mode only, 2..8; null (omitted) = the server default 3. */
+    @SerialName("min_prefix_letters") val minPrefixLetters: Int? = null,
 )
 
 @Serializable
@@ -251,6 +286,8 @@ data class RhymeCandidate(
     val similarity: Double? = null,
     /** Rhythm agreement in [0, 1] with the slot's strong positions; null unless rhythm fit was applied. */
     @SerialName("rhythm_fit") val rhythmFit: Double? = null,
+    /** Shared leading letters; set only for prefix match in spelling mode. */
+    @SerialName("prefix_letters") val prefixLetters: Int? = null,
 ) : RhymeUnitFields
 
 /** Response of `POST /api/nlp/rhyme-suggest`. */
@@ -266,6 +303,9 @@ data class RhymeSuggestResponse(
     @SerialName("rhythm_applied") val rhythmApplied: Boolean = false,
     /** Why rhythm fit was asked for but not applied; null when applied or not asked. */
     @SerialName("rhythm_unavailable_reason") val rhythmUnavailableReason: RhythmUnavailableReason? = null,
+    /** The match applied; the server omits the default. */
+    val match: MatchKind = MatchKind.RHYME,
+    @SerialName("prefix_mode") val prefixMode: PrefixMode = PrefixMode.SOUND,
 )
 
 /**

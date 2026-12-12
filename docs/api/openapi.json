@@ -259,6 +259,17 @@
             "title": "Match Depth",
             "type": "integer"
           },
+          "prefix_letters": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefix Letters"
+          },
           "score": {
             "title": "Score",
             "type": "number"
@@ -283,13 +294,14 @@
           "score",
           "match_depth",
           "band",
-          "similarity"
+          "similarity",
+          "prefix_letters"
         ],
         "title": "BankRhymeMatch",
         "type": "object"
       },
       "BankRhymesRequest": {
-        "description": "Exactly one of ``word_id`` and ``text``.",
+        "description": "Exactly one of ``word_id`` and ``text``. ``match=\"prefix\"`` lists bank words sharing a front\n(\"Shares a prefix with\"); families are unchanged.",
         "properties": {
           "k": {
             "default": 2,
@@ -303,6 +315,22 @@
             "maximum": 200.0,
             "minimum": 1.0,
             "title": "Limit",
+            "type": "integer"
+          },
+          "match": {
+            "default": "rhyme",
+            "enum": [
+              "rhyme",
+              "prefix"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
+          "min_prefix_letters": {
+            "default": 3,
+            "maximum": 8.0,
+            "minimum": 2.0,
+            "title": "Min Prefix Letters",
             "type": "integer"
           },
           "min_score": {
@@ -319,6 +347,15 @@
               "meaning"
             ],
             "title": "Order",
+            "type": "string"
+          },
+          "prefix_mode": {
+            "default": "sound",
+            "enum": [
+              "sound",
+              "spelling"
+            ],
+            "title": "Prefix Mode",
             "type": "string"
           },
           "tag_filter": {
@@ -363,6 +400,15 @@
           "anchor": {
             "$ref": "#/components/schemas/BankRhymeAnchor"
           },
+          "match": {
+            "default": "rhyme",
+            "enum": [
+              "rhyme",
+              "prefix"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
           "matches": {
             "items": {
               "$ref": "#/components/schemas/BankRhymeMatch"
@@ -376,6 +422,15 @@
               "meaning"
             ],
             "title": "Order Applied",
+            "type": "string"
+          },
+          "prefix_mode": {
+            "default": "sound",
+            "enum": [
+              "sound",
+              "spelling"
+            ],
+            "title": "Prefix Mode",
             "type": "string"
           }
         },
@@ -1753,6 +1808,17 @@
             "title": "Member Scores",
             "type": "array"
           },
+          "prefix_letters": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefix Letters"
+          },
           "provenance": {
             "enum": [
               "note",
@@ -1994,6 +2060,67 @@
         "title": "PatternLineModel",
         "type": "object"
       },
+      "PatternSetModel": {
+        "description": "One ranked word set: a pick per request slot, slot order, no repeated word.",
+        "properties": {
+          "band": {
+            "enum": [
+              "perfect",
+              "strong",
+              "near",
+              "loose"
+            ],
+            "title": "Band",
+            "type": "string"
+          },
+          "fits": {
+            "minimum": 0.0,
+            "title": "Fits",
+            "type": "integer"
+          },
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "picks": {
+            "items": {
+              "$ref": "#/components/schemas/SetPickModel"
+            },
+            "title": "Picks",
+            "type": "array"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "similarity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Similarity"
+          },
+          "weakest": {
+            "title": "Weakest",
+            "type": "number"
+          }
+        },
+        "required": [
+          "picks",
+          "score",
+          "weakest",
+          "mean",
+          "fits",
+          "band",
+          "similarity"
+        ],
+        "title": "PatternSetModel",
+        "type": "object"
+      },
       "PatternSlotModel": {
         "properties": {
           "cohesion": {
@@ -2198,6 +2325,22 @@
             "title": "Line Start",
             "type": "integer"
           },
+          "match": {
+            "default": "rhyme",
+            "enum": [
+              "rhyme",
+              "prefix"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
+          "min_prefix_letters": {
+            "default": 3,
+            "maximum": 8.0,
+            "minimum": 2.0,
+            "title": "Min Prefix Letters",
+            "type": "integer"
+          },
           "min_score": {
             "default": 0.5,
             "maximum": 1.0,
@@ -2220,6 +2363,27 @@
             ],
             "title": "Order",
             "type": "string"
+          },
+          "prefix_mode": {
+            "default": "sound",
+            "enum": [
+              "sound",
+              "spelling"
+            ],
+            "title": "Prefix Mode",
+            "type": "string"
+          },
+          "set_limit": {
+            "default": 20,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Set Limit",
+            "type": "integer"
+          },
+          "sets": {
+            "default": true,
+            "title": "Sets",
+            "type": "boolean"
           },
           "slots": {
             "items": {
@@ -2296,6 +2460,15 @@
             "title": "Line Matches",
             "type": "array"
           },
+          "match": {
+            "default": "rhyme",
+            "enum": [
+              "rhyme",
+              "prefix"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
           "order_applied": {
             "enum": [
               "rhyme",
@@ -2303,6 +2476,22 @@
             ],
             "title": "Order Applied",
             "type": "string"
+          },
+          "prefix_mode": {
+            "default": "sound",
+            "enum": [
+              "sound",
+              "spelling"
+            ],
+            "title": "Prefix Mode",
+            "type": "string"
+          },
+          "sets": {
+            "items": {
+              "$ref": "#/components/schemas/PatternSetModel"
+            },
+            "title": "Sets",
+            "type": "array"
           },
           "slots": {
             "items": {
@@ -2839,6 +3028,17 @@
             "title": "Match Depth",
             "type": "integer"
           },
+          "prefix_letters": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefix Letters"
+          },
           "provenance": {
             "enum": [
               "note",
@@ -3058,6 +3258,22 @@
             "title": "Limit",
             "type": "integer"
           },
+          "match": {
+            "default": "rhyme",
+            "enum": [
+              "rhyme",
+              "prefix"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
+          "min_prefix_letters": {
+            "default": 3,
+            "maximum": 8.0,
+            "minimum": 2.0,
+            "title": "Min Prefix Letters",
+            "type": "integer"
+          },
           "min_score": {
             "default": 0.5,
             "maximum": 1.0,
@@ -3078,6 +3294,15 @@
               "meaning"
             ],
             "title": "Order",
+            "type": "string"
+          },
+          "prefix_mode": {
+            "default": "sound",
+            "enum": [
+              "sound",
+              "spelling"
+            ],
+            "title": "Prefix Mode",
             "type": "string"
           },
           "rhythm_fit": {
@@ -3156,12 +3381,30 @@
             "title": "Elapsed Ms",
             "type": "number"
           },
+          "match": {
+            "default": "rhyme",
+            "enum": [
+              "rhyme",
+              "prefix"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
           "order_applied": {
             "enum": [
               "rhyme",
               "meaning"
             ],
             "title": "Order Applied",
+            "type": "string"
+          },
+          "prefix_mode": {
+            "default": "sound",
+            "enum": [
+              "sound",
+              "spelling"
+            ],
+            "title": "Prefix Mode",
             "type": "string"
           },
           "rhythm_applied": {
@@ -3879,6 +4122,23 @@
           "canvases"
         ],
         "title": "SearchSnippetHit",
+        "type": "object"
+      },
+      "SetPickModel": {
+        "properties": {
+          "candidate": {
+            "$ref": "#/components/schemas/PatternCandidateModel"
+          },
+          "slot_id": {
+            "title": "Slot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot_id",
+          "candidate"
+        ],
+        "title": "SetPickModel",
         "type": "object"
       },
       "ShareResponse": {

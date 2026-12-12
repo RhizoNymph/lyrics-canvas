@@ -3,8 +3,18 @@
  * to the pydantic models in backend/app/schemas/rhyme_pattern.py. See docs/features/web_rhyme_patterns.md.
  */
 import type { GridLine } from './index';
-import type { RhymeOrder } from '@/lib/rhyme/order';
-import type { DialectMap, RhymeCandidate, RhymeK, RhymeSyllable, RhymeUnit, ScoreWeights, SourceName } from './rhyme';
+import type { RhymeBand, RhymeOrder } from '@/lib/rhyme/order';
+import type {
+  DialectMap,
+  MatchEcho,
+  MatchOptions,
+  RhymeCandidate,
+  RhymeK,
+  RhymeSyllable,
+  RhymeUnit,
+  ScoreWeights,
+  SourceName,
+} from './rhyme';
 
 /** At least 2 and at most 16 lines in a pattern range. */
 export const PATTERN_MIN_LINES = 2;
@@ -18,6 +28,9 @@ export const PATTERN_DETECT_MIN_SCORE_FLOOR = 0.3;
 /** Per-slot page size (the server allows 1..100). */
 export const PATTERN_PAGE_SIZE = 30;
 export const PATTERN_LINE_MATCH_PAGE_SIZE = 30;
+/** Ranked sets per suggest response (the server allows 1..50, default 20). */
+export const PATTERN_SET_LIMIT = 20;
+export const PATTERN_MAX_SET_LIMIT = 50;
 
 /** The selected range of one snippet: `[line_start, line_end)`. */
 export interface PatternLines {
@@ -94,7 +107,7 @@ export interface SlotSpec {
   k: RhymeK | null;
 }
 
-export interface PatternSuggestRequest extends PatternLines {
+export interface PatternSuggestRequest extends PatternLines, MatchOptions {
   /** 1..8, in slot order. */
   slots: SlotSpec[];
   min_score: number;
@@ -111,6 +124,10 @@ export interface PatternSuggestRequest extends PatternLines {
   line_match_offset: number;
   /** Per slot column: rhyme bands, then similarity to the snippet. Omitted for the server default "rhyme". */
   order?: 'meaning';
+  /** Ranked word sets (one pick per slot). Omitted = the server default true. */
+  sets?: boolean;
+  /** 1..50; omitted = 20. */
+  set_limit?: number;
 }
 
 export interface PatternCandidate extends RhymeCandidate {
@@ -141,11 +158,35 @@ export interface LineMatch {
   score: number;
 }
 
-export interface PatternSuggestResponse {
+/** One pick of a ranked set. */
+export interface SetPick {
+  slot_id: string;
+  candidate: PatternCandidate;
+}
+
+/** A ranked word set for the next line(s): one pick per request slot, slot order, no repeated word. */
+export interface PatternSet {
+  picks: SetPick[];
+  /** (0.6 * weakest + 0.4 * mean) * (0.85 + 0.15 * fits / picks), 4 decimals. */
+  score: number;
+  weakest: number;
+  mean: number;
+  /** Picks that fit their slot. */
+  fits: number;
+  /** Band of `weakest`. */
+  band: RhymeBand;
+  /** Mean pick similarity in meaning order; null otherwise. */
+  similarity: number | null;
+}
+
+export interface PatternSuggestResponse extends MatchEcho {
   slots: PatternSlotResult[];
+  /** Always empty in prefix mode. */
   line_matches: LineMatch[];
   line_match_total: number;
   elapsed_ms: number;
   /** The order the slot columns use; line matches keep their order either way. */
   order_applied?: RhymeOrder;
+  /** Ranked sets; the server leaves an empty list off the wire (absent = []). */
+  sets?: PatternSet[];
 }

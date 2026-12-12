@@ -108,6 +108,10 @@ data class BankRhymesRequest private constructor(
     val limit: Int = 100,
     /** [RhymeOrder.MEANING]: bands, by similarity to the anchor's text within a band. Null (omitted) = rhyme order. */
     val order: RhymeOrder? = null,
+    /** [MatchKind.PREFIX] = "Shares a prefix with"; null (omitted) = rhyme. */
+    val match: MatchKind? = null,
+    @SerialName("prefix_mode") val prefixMode: PrefixMode? = null,
+    @SerialName("min_prefix_letters") val minPrefixLetters: Int? = null,
 ) {
     companion object {
         const val DEFAULT_MIN_SCORE: Double = 0.5
@@ -119,11 +123,24 @@ data class BankRhymesRequest private constructor(
             k: Int = 2,
             limit: Int = 100,
             order: RhymeOrder = RhymeOrder.RHYME,
-        ): BankRhymesRequest = when (anchor) {
-            is BankRhymeAnchor.Word ->
-                BankRhymesRequest(wordId = anchor.id, tagFilter = tagFilter, minScore = minScore, k = k, limit = limit, order = order.requestValue)
-            is BankRhymeAnchor.Text ->
-                BankRhymesRequest(text = anchor.text, tagFilter = tagFilter, minScore = minScore, k = k, limit = limit, order = order.requestValue)
+            match: MatchKind = MatchKind.RHYME,
+            prefixMode: PrefixMode = PrefixMode.SOUND,
+            minPrefixLetters: Int = PrefixLimits.DEFAULT_LETTERS,
+        ): BankRhymesRequest {
+            // prefix fields go on the wire only when they change what the server does
+            val prefix = match == MatchKind.PREFIX
+            val mode = if (prefix) prefixMode.requestValue else null
+            val letters = if (prefix && prefixMode == PrefixMode.SPELLING && minPrefixLetters != PrefixLimits.DEFAULT_LETTERS) minPrefixLetters else null
+            return when (anchor) {
+                is BankRhymeAnchor.Word -> BankRhymesRequest(
+                    wordId = anchor.id, tagFilter = tagFilter, minScore = minScore, k = k, limit = limit, order = order.requestValue,
+                    match = match.requestValue, prefixMode = mode, minPrefixLetters = letters,
+                )
+                is BankRhymeAnchor.Text -> BankRhymesRequest(
+                    text = anchor.text, tagFilter = tagFilter, minScore = minScore, k = k, limit = limit, order = order.requestValue,
+                    match = match.requestValue, prefixMode = mode, minPrefixLetters = letters,
+                )
+            }
         }
     }
 }
@@ -145,6 +162,8 @@ data class BankRhymeMatch(
     val band: RhymeBand? = null,
     /** Similarity to the anchor's text; null unless meaning order was applied. */
     val similarity: Double? = null,
+    /** Shared leading letters; set only for prefix match in spelling mode. */
+    @SerialName("prefix_letters") val prefixLetters: Int? = null,
 )
 
 /**
@@ -156,6 +175,9 @@ data class BankRhymesResponse(
     val anchor: BankRhymeAnchorInfo,
     val matches: List<BankRhymeMatch> = emptyList(),
     @SerialName("order_applied") val orderApplied: RhymeOrder = RhymeOrder.RHYME,
+    /** The match applied; the server omits the default. */
+    val match: MatchKind = MatchKind.RHYME,
+    @SerialName("prefix_mode") val prefixMode: PrefixMode = PrefixMode.SOUND,
 )
 
 /** Body of `POST /api/word-bank/families`. */

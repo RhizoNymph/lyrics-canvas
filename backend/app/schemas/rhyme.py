@@ -10,6 +10,12 @@ from app.services.rhyme_order import Band, OrderName
 from app.services.rhythm_fit.types import RhythmUnavailableReason
 
 SourceName = Literal["notes", "dictionary"]
+# Prefix vs rhyme matching (docs/features/rhyme_map.md#match-options)
+MatchKind = Literal["rhyme", "prefix"]
+PrefixMode = Literal["sound", "spelling"]
+MIN_PREFIX_LETTERS = 2
+MAX_PREFIX_LETTERS = 8
+DEFAULT_PREFIX_LETTERS = 3
 ProvenanceName = Literal["note", "dictionary", "datamuse", "generated"]
 STRESS_PATTERN = r"^[012]+$"
 
@@ -76,7 +82,30 @@ class DialectMapModel(BaseModel):
     rules: list[DialectRuleModel] = Field(default_factory=list)
 
 
-class RhymeSuggestRequest(BaseModel):
+class MatchOptions(BaseModel):
+    """Flat match fields shared by rhyme-suggest, pattern suggest, word bank rhymes and rhyme-map.
+
+    ``prefix_mode`` is ignored when ``match == "rhyme"``; ``min_prefix_letters`` only applies to
+    ``prefix_mode == "spelling"``.
+    """
+
+    match: MatchKind = "rhyme"
+    prefix_mode: PrefixMode = "sound"
+    min_prefix_letters: int = Field(DEFAULT_PREFIX_LETTERS, ge=MIN_PREFIX_LETTERS, le=MAX_PREFIX_LETTERS)
+
+
+class MatchEcho(BaseModel):
+    """The match options as applied, echoed at the top level of a response.
+
+    A default value is left off the wire (an absent ``match`` is "rhyme", an absent
+    ``prefix_mode`` is "sound"), so rhyme responses keep their pre-prefix shape.
+    """
+
+    match: MatchKind = Field("rhyme", exclude_if=lambda v: v == "rhyme")
+    prefix_mode: PrefixMode = Field("sound", exclude_if=lambda v: v == "sound")
+
+
+class RhymeSuggestRequest(MatchOptions):
     canvas_id: str = Field(min_length=1)
     anchors: list[Anchor] = Field(min_length=1)
     context: list[Anchor] = Field(default_factory=list)
@@ -162,6 +191,7 @@ class RhymeCandidateModel(RhymeUnitModel):
     source: SourceName
     band: Band  # from score: perfect >= 0.95 > strong >= 0.85 > near >= 0.75 > loose
     similarity: float | None  # cosine to the meaning target (4 decimals); None unless meaning order was applied
+    prefix_letters: int | None = None  # shared leading letters; set only for match="prefix", prefix_mode="spelling"
 
 
 class RhymeSuggestCandidateModel(RhymeCandidateModel):
@@ -170,7 +200,7 @@ class RhymeSuggestCandidateModel(RhymeCandidateModel):
     rhythm_fit: float | None = None  # 0..1, 4 decimals; None unless rhythm_applied
 
 
-class RhymeSuggestResponse(BaseModel):
+class RhymeSuggestResponse(MatchEcho):
     anchors: list[RhymeUnitModel]
     candidates: list[RhymeSuggestCandidateModel]
     total: int

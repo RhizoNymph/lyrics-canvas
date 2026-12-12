@@ -12,6 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.schemas.rhyme import MatchEcho, MatchOptions
 from app.schemas.tag import SnippetTagResponse, TagErrorBody
 from app.schemas.versioning import BaseVersion, BaseVersions, ClientId
 from app.services.rhyme_order import Band, OrderName
@@ -78,8 +79,9 @@ class BankWordsResponse(BaseModel):
     model_config = _RESPONSE_CONFIG
 
 
-class BankRhymesRequest(BaseModel):
-    """Exactly one of ``word_id`` and ``text``."""
+class BankRhymesRequest(MatchOptions):
+    """Exactly one of ``word_id`` and ``text``. ``match="prefix"`` lists bank words sharing a front
+    ("Shares a prefix with"); families are unchanged."""
 
     word_id: str | None = None
     text: str | None = None
@@ -111,11 +113,12 @@ class BankRhymeMatch(BaseModel):
     match_depth: int
     band: Band
     similarity: float | None  # cosine to the anchor text (4 decimals); None unless meaning order was applied
+    prefix_letters: int | None = None  # shared leading letters; set only for match="prefix", prefix_mode="spelling"
 
     model_config = _RESPONSE_CONFIG
 
 
-class BankRhymesResponse(BaseModel):
+class BankRhymesResponse(MatchEcho):
     anchor: BankRhymeAnchor
     matches: list[BankRhymeMatch]
     order_applied: OrderName
