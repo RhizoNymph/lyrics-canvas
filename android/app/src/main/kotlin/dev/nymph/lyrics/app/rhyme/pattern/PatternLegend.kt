@@ -4,10 +4,14 @@ import dev.nymph.lyrics.logic.rhyme.pattern.BoardSlot
 import dev.nymph.lyrics.logic.rhyme.pattern.SlotBoard
 import dev.nymph.lyrics.logic.rhyme.pattern.SlotId
 import dev.nymph.lyrics.logic.rhyme.pattern.TupleTray
+import dev.nymph.lyrics.logic.rhyme.pattern.setBankWords
+import dev.nymph.lyrics.logic.rhyme.pattern.setTexts
 import dev.nymph.lyrics.logic.rhyme.pattern.slotLetter
 import dev.nymph.lyrics.model.LineMatch
 import dev.nymph.lyrics.model.PatternLine
+import dev.nymph.lyrics.model.PatternSet
 import dev.nymph.lyrics.model.PatternSlot
+import java.util.Locale
 
 /** A legend chip: `A  EH D IY  3/3`. */
 data class SlotChip(
@@ -84,3 +88,12 @@ fun matchWords(match: LineMatch, chips: List<SlotChip>): List<Pair<String, SlotC
 
 /** "3 of 3 slots". */
 fun slotsHitText(match: LineMatch, slotCount: Int): String = "${match.slotsHit} of $slotCount slots"
+
+/** A Sets row: the picks in slot order (`ready · weather · long`). */
+fun setLine(set: PatternSet): String = setTexts(set).joinToString(" · ")
+
+/** A Sets row's score, 2 decimals. */
+fun setScoreText(set: PatternSet): String = String.format(Locale.US, "%.2f", set.score)
+
+/** "+ bank" on a set: its valid words joined by commas (the quick-add splits on commas); null with none. */
+fun setBankText(set: PatternSet): String? = setBankWords(set).takeIf { it.isNotEmpty() }?.joinToString(", ")

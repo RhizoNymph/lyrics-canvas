@@ -48,8 +48,10 @@ data class RhymeQueryParams(
     val includeRare: Boolean = false,
     /** "Rhyme" or "Rhyme, then meaning" (the device's choice); sent as `order` when meaning. */
     val order: RhymeOrder = RhymeOrder.RHYME,
-    /** "Fit rhythm" (the device's choice); sent as `rhythm_fit` only with a snippet anchor. */
+    /** "Fit rhythm" (the device's choice); sent as `rhythm_fit` only with a snippet anchor, and never with prefix. */
     val rhythmFit: Boolean = false,
+    /** Rhyme or prefix (the device's choice); prefix sends `match` / `prefix_mode`, never rhythm fit. */
+    val match: MatchChoice = MatchChoice.DEFAULT,
 )
 
 /** What the canvas and the sheet contribute to a query. */
@@ -143,6 +145,7 @@ fun planRhymeQuery(
         SlotMode.FROM_SELECTION -> slotFromFirstAnchor(anchorSnips, ranges)
         SlotMode.MANUAL -> params.slot
     }
+    val matchFields = params.match.requestFields()
     val request = RhymeSuggestRequest(
         canvasId = canvasId,
         anchors = anchors,
@@ -159,7 +162,10 @@ fun planRhymeQuery(
         dialect = null,
         tagFilter = tagFilterText,
         order = params.order.requestValue,
-        rhythmFit = true.takeIf { params.rhythmFit && anchorSnips.isNotEmpty() },
+        // the server ignores rhythm fit for prefixes, so it is not asked for
+        rhythmFit = true.takeIf { params.rhythmFit && !params.match.isPrefix && anchorSnips.isNotEmpty() },
+        match = matchFields.match,
+        prefixMode = matchFields.prefixMode,
     )
     return RhymeQueryPlan.Query(request, slot, excluded, ranges)
 }

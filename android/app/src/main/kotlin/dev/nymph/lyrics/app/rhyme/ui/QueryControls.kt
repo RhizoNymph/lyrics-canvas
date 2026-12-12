@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nymph.lyrics.app.rhyme.RhymeUiState
 import dev.nymph.lyrics.app.rhyme.RhymeViewModel
+import dev.nymph.lyrics.app.rhyme.match.MatchToggle
 import dev.nymph.lyrics.app.rhyme.order.RhymeOrderToggle
 import dev.nymph.lyrics.app.rhyme.rhythm.RhythmFitToggle
 import dev.nymph.lyrics.app.rhyme.pattern.ui.PatternEntry
@@ -40,11 +41,12 @@ import androidx.compose.material3.TextButton
 import dev.nymph.lyrics.app.ui.theme.Palette
 import dev.nymph.lyrics.logic.rhyme.ManualSlotError
 import dev.nymph.lyrics.logic.rhyme.SlotMode
+import dev.nymph.lyrics.logic.rhyme.depthLabel
 import dev.nymph.lyrics.model.RhymeK
 import dev.nymph.lyrics.model.SourceName
 import java.util.Locale
 
-/** Search box, anchor chips, k, min score, slot, sources, rare words (QueryControls.tsx), "Only my lines matching". */
+/** Search box, Rhyme | Prefix switch, anchor chips, k, min score, slot, sources, rare words (QueryControls.tsx), "Only my lines matching". */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QueryControls(state: RhymeUiState, vm: RhymeViewModel, tags: TagsUiState<*>, pattern: PatternEntry? = null) {
@@ -64,13 +66,15 @@ fun QueryControls(state: RhymeUiState, vm: RhymeViewModel, tags: TagsUiState<*>,
             if (key != null && state.typedText.isNotBlank()) Muted("key: $key", mono = true)
         }
 
+        MatchToggle(state.params.match, vm::setMatch)
+
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Label("Anchors from selection")
             AnchorChipsView(state.chips, vm, pattern)
         }
 
         Column {
-            Label("k (rhyming syllables)")
+            Label(depthLabel(state.params.match))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 RhymeK.entries.forEach { k ->
                     FilterChip(selected = state.params.k == k, onClick = { vm.setK(k) }, label = { Text("${k.value}") })

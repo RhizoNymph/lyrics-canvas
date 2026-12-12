@@ -28,6 +28,10 @@ Picks for each slot build a tuple that becomes a snippet.
   [android_rhyme_meaning_order.md](./android_rhyme_meaning_order.md).
 - Tuple tray: picks in slot order with gaps (`steady · ___ · strong`); Make snippet, Add picks to
   word bank, Clear.
+- **Rhyme | Prefix switch** (with a Sound | Spelling sub-toggle in prefix) above the columns and at
+  the top of the single-anchor controls; see [Prefix and sets](#prefix-and-sets).
+- **Sets list** above the slot columns (open by default): ranked word sets, one pick per on slot;
+  see [Prefix and sets](#prefix-and-sets).
 - Whole-line matches tab: note lines with their hits coloured per slot and "N of M slots"; tap to
   materialize next to the anchor; × dismisses; "More" pages.
 - Empty states: no slots detected (message, detection threshold, "tap words to make a slot"), a slot
@@ -42,6 +46,8 @@ Picks for each slot build a tuple that becomes a snippet.
   Cartesian tuple lists, per-slot `k` overrides (the client always sends `k: null`), multi-word spans
   made by tapping (a tap adds one word; detected two-word members are kept as they are).
 - Persisting a pattern session: closing the sheet or "Back to single" drops it.
+- A `min_prefix_letters` control (the server default 3 is always used) and `set_limit` (server
+  default 20); whole-line matches in prefix mode (the server has none).
 
 ## Data / control flow
 
@@ -85,6 +91,59 @@ Back to single -> exit(): session dropped, jobs cancelled. Closing the sheet (×
 
 The single-mode `RhymeViewModel` keeps its own session while pattern mode is shown, so "Back to
 single" returns to it unchanged.
+
+## Prefix and sets
+
+Round 5 ([rhyme_map.md](./rhyme_map.md), "Prefix and sets UI"; branch `feat/android-prefix-and-sets`).
+
+```
+MatchToggle [Rhyme | Prefix] (+ [Sound | Spelling] in prefix)
+  single view (QueryControls, top)  -> RhymeViewModel.setMatch(choice)  ─┐
+  pattern view (above the columns)  -> PatternViewModel.setMatch(choice) ├─ RhymeMatchStore.save (DataStore `rhyme_match`)
+  word bank Rhymes tab              -> WordBankViewModel.setRhymesMatch ─┘        │
+every view model collects RhymeMatchStore.choice -> params.match (no-op when equal) ◄┘
+  single: RhymeQueryParams.match -> planRhymeQuery: match / prefix_mode via requestFields (non-default only),
+          rhythm_fit never sent in prefix (toggle hidden: rhythmToggleShown false) -> plan changes -> re-query page 0
+  pattern: PatternParams.match -> planPatternSuggest: match / prefix_mode, line_matches = notes && !prefix
+          -> plan key changes -> debounce 150 ms -> first page of every column again
+Rows: Text(prefixAnnotated(text, prefix_letters)) -> head highlighted (spelling answers only carry prefix_letters)
+
+Sets (pattern first page only; pages send sets=false):
+  suggest answer -> firstPageSets(response, dismissed) -> PatternSession.sets (replaced with the columns;
+                    cleared on Skip / Blocked and on re-detect)
+  SetsListView (header "Sets ▾ N" -> toggleSets; PatternUiState.setsOpen, default true, kept across sessions)
+    rows = session.shownSets = visibleSets(sets, dismissed)   (a set with a dismissed pick is hidden)
+    row: band dot (bandColor(set.band)) · setLine (picks in slot order) · setScoreText · "+ bank"
+    tap -> useSet(set) -> tray = trayFromSet(set, order)  (replaces every pick; picks of off slots dropped)
+           row outlined while session.isSetInTray(set)
+    "+ bank" -> setBankText(set) (valid words, unique, comma-joined) -> WordBankQuickAdd (same as the tray's)
+```
+
+Files added or changed:
+
+| Module | File | Role / key exports |
+|---|---|---|
+| `:core:logic` | `logic/rhyme/MatchChoice.kt` | sealed `MatchChoice` (`Rhyme`, `Prefix(mode)`; `DEFAULT`), `isPrefix`, `prefixMode`, `withKind`, `withMode`, `MatchFields`, `requestFields`, `stored`, `parseMatchChoice`, `MatchKind.label`, `PrefixMode.label`, `RHYMES_WITH_TITLE`, `SHARES_PREFIX_TITLE`, `bankMatchTitle`, `depthLabel`, `PrefixHighlight`, `prefixHighlight` |
+| | `logic/rhyme/RhymeQuery.kt` | `RhymeQueryParams.match`; `planRhymeQuery` sends the match fields, no `rhythm_fit` in prefix |
+| | `logic/rhyme/pattern/PatternQuery.kt` | `PatternParams.match`; match fields, no line matches in prefix, `sets = false` on pages |
+| | `logic/rhyme/pattern/PatternSets.kt` | `visibleSets`, `firstPageSets`, `trayFromSet`, `setInTray`, `setTexts`, `setBankWords` |
+| `:app` | `rhyme/match/RhymeMatchStore.kt` | `RhymeMatchStore`, `DataStoreRhymeMatchStore` (key `rhyme_match` in the `rhyme_order` file), `InMemoryRhymeMatchStore` |
+| | `rhyme/match/MatchUi.kt` | `MatchToggle` (segmented buttons; remembers the last prefix mode), `prefixAnnotated` |
+| | `rhyme/RhymeViewModel.kt`, `RhymeUiState.kt` | `matches` store, `setMatch`; `rhythmToggleShown` false in prefix |
+| | `rhyme/ui/QueryControls.kt`, `CandidateRow.kt` | switch at the top, `depthLabel`; highlighted candidate text |
+| | `rhyme/pattern/PatternViewModel.kt` | `matches` store, `setMatch`, `useSet`, `toggleSets`; sets stored with the first page |
+| | `rhyme/pattern/PatternUiState.kt` | `PatternSession.sets`, `shownSets`, `isSetInTray`; `PatternUiState.setsOpen` |
+| | `rhyme/pattern/PatternLegend.kt` | `setLine`, `setScoreText`, `setBankText` |
+| | `rhyme/pattern/ui/SetsListView.kt` | `SetsListView` (header, rows, band dot, "+ bank") |
+| | `rhyme/pattern/ui/SlotColumnsView.kt` | switch + order toggle row, Sets list above the columns, highlighted rows |
+| | `rhyme/pattern/ui/LineMatchesView.kt`, `PatternPanel.kt` | prefix note on the Whole lines tab; passes match / setsOpen |
+| | `di/AppContainer.kt`, `canvas/CanvasScreen.kt` | `rhymeMatches` store into both view models |
+
+Tests: `MatchChoiceTest`, `RhymePrefixQueryTest`, `PatternPrefixQueryTest`, `PatternSetsTest`
+(logic); `PrefixAndSetsRepositoryTest` (MockWebServer: request bodies with the match fields and
+`sets:false`, `prefix_letters`, echoes and sets decoded, absent echoes = defaults);
+`GatedPrefixRequestsTest` (offline `NeedsConnection`, online verbatim); `RhymeViewModelMatchTest`,
+`PatternViewModelPrefixSetsTest`, `PatternSetsLegendTest`, `WordBankMatchTest` (app).
 
 ## Files
 
@@ -146,6 +205,12 @@ located tag-expression error, 404), `GatedRhymePatternRepositoryTest`, and in `:
 - Nothing reaches the canvas until Make snippet or a line-match materialize returned the created
   snippet.
 - `PatternRange` always has 2..16 lines with at least 2 lines with words, inside the snippet.
+- One match choice per device: the single view, the pattern columns and the word bank always show
+  the same `MatchChoice`; a prefix mode only exists with prefix (sealed type).
+- Prefix queries never carry `rhythm_fit` or ask for line matches; match fields are on the wire only
+  when non-default; `min_prefix_letters` is never sent.
+- Sets come only from a first page and are replaced with the columns; a shown set never uses a
+  dismissed candidate; a set tap leaves the tray holding exactly that set's picks for the on slots.
 
 ## Assumptions about the wire (to confirm against the backend PR)
 

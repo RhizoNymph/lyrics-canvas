@@ -31,6 +31,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nymph.lyrics.app.tags.ui.Hint
+import dev.nymph.lyrics.app.rhyme.match.MatchToggle
+import dev.nymph.lyrics.app.rhyme.match.prefixAnnotated
 import dev.nymph.lyrics.app.rhyme.order.BandHeader
 import dev.nymph.lyrics.app.rhyme.order.OrderNote
 import dev.nymph.lyrics.app.rhyme.order.RhymeOrderToggle
@@ -38,6 +40,7 @@ import dev.nymph.lyrics.app.rhyme.order.SimilarityLabel
 import dev.nymph.lyrics.app.rhyme.order.bandedKey
 import dev.nymph.lyrics.app.ui.theme.Palette
 import dev.nymph.lyrics.logic.rhyme.BandedItem
+import dev.nymph.lyrics.logic.rhyme.isPrefix
 import dev.nymph.lyrics.app.wordbank.Remote
 import dev.nymph.lyrics.app.wordbank.RhymeView
 import dev.nymph.lyrics.app.wordbank.WordBankUiState
@@ -49,13 +52,16 @@ import java.util.Locale
 
 private fun score(value: Double): String = String.format(Locale.US, "%.2f", value)
 
-/** Families of the filtered bank, or the bank ranked against one word / typed text. Matches toggle the selection. */
+/**
+ * Families of the filtered bank, or the bank ranked against one word / typed text ("Rhymes with",
+ * or "Shares a prefix with" with the Rhyme | Prefix switch on prefix). Matches toggle the selection.
+ */
 @Composable
 internal fun RhymesTab(state: WordBankUiState, vm: WordBankViewModel, modifier: Modifier = Modifier) {
     Column(modifier) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = state.rhymeView == RhymeView.FAMILIES, onClick = { vm.setRhymeView(RhymeView.FAMILIES) }, label = { Text("Families") })
-            FilterChip(selected = state.rhymeView == RhymeView.RHYMES_WITH, onClick = { vm.setRhymeView(RhymeView.RHYMES_WITH) }, label = { Text("Rhymes with") })
+            FilterChip(selected = state.rhymeView == RhymeView.RHYMES_WITH, onClick = { vm.setRhymeView(RhymeView.RHYMES_WITH) }, label = { Text(state.rhymesWith.title) })
         }
         when (state.rhymeView) {
             RhymeView.FAMILIES -> Families(state, vm)
@@ -80,10 +86,17 @@ private fun MinScore(label: String, value: Double, onChange: (Double) -> Unit, o
 }
 
 @Composable
-private fun MatchRow(word: BankWord, selected: Boolean, onToggle: (BankWordId) -> Unit, trailing: @Composable () -> Unit = {}) {
+private fun MatchRow(
+    word: BankWord,
+    selected: Boolean,
+    onToggle: (BankWordId) -> Unit,
+    /** Spelling prefix: the shared leading letters, highlighted. */
+    prefixLetters: Int? = null,
+    trailing: @Composable () -> Unit = {},
+) {
     Row(Modifier.fillMaxWidth().clickable { onToggle(word.id) }.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = selected, onCheckedChange = { onToggle(word.id) })
-        Text(word.text, modifier = Modifier.weight(1f))
+        Text(prefixAnnotated(word.text, prefixLetters), modifier = Modifier.weight(1f))
         trailing()
     }
 }
@@ -130,7 +143,7 @@ private fun RhymesWith(state: WordBankUiState, vm: WordBankViewModel) {
         OutlinedTextField(
             value = rhymes.typed,
             onValueChange = vm::setRhymesTyped,
-            label = { Text("Rhymes with (or select one word)") },
+            label = { Text("${rhymes.title} (or select one word)") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { vm.loadRhymesWith() }),
@@ -138,6 +151,7 @@ private fun RhymesWith(state: WordBankUiState, vm: WordBankViewModel) {
         )
         OutlinedButton(onClick = vm::loadRhymesWith) { Text("Find") }
     }
+    MatchToggle(rhymes.match, vm::setRhymesMatch, Modifier.padding(horizontal = 12.dp))
     MinScore("Min score", rhymes.minScore, vm::setRhymesMinScore, vm::loadRhymesWith)
     RhymeOrderToggle(rhymes.order, vm::setRhymesOrder, Modifier.padding(horizontal = 12.dp))
     OrderNote(rhymes.presentation, Modifier.padding(horizontal = 12.dp))
@@ -157,14 +171,16 @@ private fun RhymesWith(state: WordBankUiState, vm: WordBankViewModel) {
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
-            if (response.matches.isEmpty()) item { Hint("No bank words rhyme at this score.") }
+            if (response.matches.isEmpty()) {
+                item { Hint(if (rhymes.match.isPrefix) "No bank words share a prefix at this score." else "No bank words rhyme at this score.") }
+            }
             val entries = rhymes.items
             items(entries.size, key = { i -> bandedKey(entries, i) { it.word.id.value } }) { i ->
                 val match = when (val entry = entries[i]) {
                     is BandedItem.Header -> return@items BandHeader(entry.band)
                     is BandedItem.Row -> entry.value
                 }
-                MatchRow(match.word, match.word.id in state.selection, vm::toggleSelected) {
+                MatchRow(match.word, match.word.id in state.selection, vm::toggleSelected, match.prefixLetters) {
                     SimilarityLabel(match.similarity)
                     LinearProgressIndicator(progress = { match.score.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.padding(start = 6.dp).width(72.dp))
                     Text(score(match.score), fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.padding(start = 6.dp))

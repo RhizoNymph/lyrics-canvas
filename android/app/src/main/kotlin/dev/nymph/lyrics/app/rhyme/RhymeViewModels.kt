@@ -17,7 +17,7 @@ fun rhymeViewModel(
     container: AppContainer,
     canvas: CanvasViewModel,
     owner: ViewModelStoreOwner = checkNotNull(LocalViewModelStoreOwner.current),
-): RhymeViewModel = viewModel(owner) { RhymeViewModel(canvas, container.nlp, container.snippets, orders = container.rhymeOrders, rhythm = container.rhythmFit) }
+): RhymeViewModel = viewModel(owner) { RhymeViewModel(canvas, container.nlp, container.snippets, orders = container.rhymeOrders, rhythm = container.rhythmFit, matches = container.rhymeMatches) }
 
 /** The canvas entry's pattern-mode ViewModel, shared like [rhymeViewModel]. */
 @Composable
@@ -25,4 +25,4 @@ fun patternViewModel(
     container: AppContainer,
     canvas: CanvasViewModel,
     owner: ViewModelStoreOwner = checkNotNull(LocalViewModelStoreOwner.current),
-): PatternViewModel = viewModel(owner) { PatternViewModel(canvas, container.rhymePatterns, container.snippets, orders = container.rhymeOrders) }
+): PatternViewModel = viewModel(owner) { PatternViewModel(canvas, container.rhymePatterns, container.snippets, orders = container.rhymeOrders, matches = container.rhymeMatches) }
