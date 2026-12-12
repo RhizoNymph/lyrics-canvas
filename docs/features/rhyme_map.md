@@ -252,6 +252,80 @@ longest common prefix shared by >= 2 words, greedy longest first); colour every 
 holds any of the first `prefix_letters` letters (by syllable text lengths in the grid cells; fall back to
 the first cell).
 
+### Map backend (feat/rhyme-map-backend)
+
+Data and control flow:
+
+```
+POST /api/nlp/rhyme-map (api/nlp.py: rhyme_map)
+  └─ rhyme_map_service.rhyme_map(req, user_id, DbPatternRepository)
+       1. _load: canvas owned -> snippet owned and placed on it (else 404 CanvasNotFound / SnippetNotFound)
+       2. mode_of(req) -> RhymeMode(min_score, weights) | SoundMode(min_score) | SpellingMode(min_prefix_letters)
+       3. resolve_map_range: 1..16 lines inside the snippet, >= 1 with words (else MapRangeInvalidError -> 422)
+          lines load like rhyme patterns (rhyme_pattern/resolve.pattern_line: stored phonetics, tokens, grid)
+       4. line_model(line) per line (the PatternLineModel sent back) -> map_line(): MapLine over its grid cells
+       5. asyncio.to_thread(build_map(lines, mode, snippet_id, dialect))       phonetics/map (pure)
+            rhyme / sound:  candidates -> PairGraph -> average_linkage -> fit_group -> resolve_overlaps
+            spelling:       spelling_candidates -> spelling_groups
+            -> order_groups (cap 24)
+       6. group_model(i, g): id "g<i>", colour i; members -> MapSyllableRef(cell_index, word_index, syllable_index)
+       7. log "rhyme_map snippet=.. lines=.. word_lines=.. match=.. prefix_mode=.. min_score=.. min_prefix_letters=..
+               groups=.. members=.. elapsed_ms=.."
+```
+
+Engine steps (`backend/app/services/phonetics/map/`):
+
+1. **Candidates** (`candidates.py`), ids = reading order. Rhyme: every `line_spans` span of every line
+   (key = last word). Sound: single content words and 2-word spans starting on a content word (key =
+   first word). Spelling: single content words. A 2-word span points at its key word's 1-word candidate
+   (`shorter`). Keys are lowercased, punctuation stripped (`word_key`).
+2. **Pair graph** (`pairs.py`). Pairs that overlap on a line or share a key **conflict** (never in one
+   group). Rhyme edges: `PairScorer.pair` at `min(k_a, k_b)` (the stressed tails, <= 4; same vowel
+   skeleton prefilter as detect and suggest), depth = that `k`. Sound edges: candidates bucketed by first
+   onset (the gate needs it equal), `front_score` at `k = min(4, max(len a, len b))`, depth =
+   `max(1, match_depth)`. Edges below `min_score` are dropped, then **dominated** edges: a 2-word reading
+   whose 1-word reading matches the same partner as well and as deep adds nothing ("it's sloppy" /
+   "copy"), and a reading whose longer reading matches the partner **deeper** gives way to it ("be" /
+   "copy" at 1 syllable loses to "top be" / "copy" at 2).
+3. **Clusters** (`cluster.py`): average linkage over the edge scores (0 where no edge) of the candidates
+   that have an edge, merging while the best average is >= `min_score`; conflicts are cannot-links that
+   propagate through merges; ties take the lowest `(row, column)`.
+4. **Groups** (`resolve.fit_group`): each member colours `depth` syllables, the deepest match it has in
+   its group: rhyme = the last `depth` syllables of the span (`cells.tail_cells`, right-aligned onto the
+   word's grid cells), sound = the first `depth` (`cells.lead_cells`, left-aligned). Members whose words
+   have no grid cell drop. Cohesion = mean unthresholded pairwise score (4 dp); a group needs >= 2
+   members, cohesion >= `min_score` and a non-loose band. Label from the medoid (highest mean score):
+   rhyme = `tail_key` at its depth joined by "-", sound = its coloured leading phones (the deepest
+   syllable without coda) joined by "-".
+5. **Overlaps** (`resolve.resolve_overlaps`): groups by `(members * syllable_count desc, cohesion desc,
+   first member)`; a later group loses members with a taken cell, is refitted (step 4 on the survivors)
+   or dropped below 2 members.
+6. **Spelling** (`spelling.py`): greedy, longest prefix first: for `L` from the longest word down to
+   `min_prefix_letters`, ungrouped words bucket by their first `L` letters; a bucket with >= 2 different
+   words is a group (label = the `L` letters, `prefix_letters = L`); a repeated word joins once and its
+   repeats are used up. Cells: every cell holding one of the first `L` letters, by the letters of each
+   cell's syllable text (`cells.spelling_cells`; first cell when cells carry no letters).
+7. **Order** (`order.py`): lines covered desc, members desc, cohesion desc, first member; at most 24.
+
+Map backend decisions (contract gaps filled here):
+
+- **Longer reading wins on depth.** Beside dropping a 2-word reading that adds nothing, a shorter
+  reading's edge gives way to a longer reading's deeper edge with the same partner, so the user's
+  "copy / sloppy / top be" colours "top be" (2 syllables) rather than "be" (1).
+- **Sound `k`** is `min(4, max(len a, len b))` (padding like `score`), so "con" / "confidence" does not
+  pass (0.45) while equal-length fronts score fully. Sound mode uses the default `FrontWeights`;
+  `weights` on the request applies to rhyme mode only.
+- **Coloured depth per member** is the deepest match with any other member of its group (rhyme: `k`;
+  sound: `match_depth`, at least 1).
+- **Spelling band** is `band_of(mean spelling_score)` raised to at least "near": meeting
+  `min_prefix_letters` is the spelling threshold, and `MapBand` has no loose.
+- **`syllable_index`** is the cell's position among its word's grid cells. When the stored pronunciation
+  and the grid disagree on a word's syllable count, tails map right-aligned and fronts left-aligned,
+  clamped, without repeating a cell.
+- **Echo**: `prefix_mode` echoes the request value even in rhyme mode (it is ignored there).
+- **Range**: blank lines are not lines (as everywhere in the grid); a rest-only line counts toward the
+  1..16 but not as a line with words. `line_end` past the snippet is `map_range_invalid`.
+
 ## Ranked sets
 
 Added to `/api/nlp/rhyme-pattern/suggest`. Request: `sets: bool = True`, `set_limit: int 1..50 = 20`.
@@ -359,8 +433,26 @@ Spec branch:
 | `android/core/model/.../RhymeMap.kt` | `MapLimits`, `RhymeMapRequest`, `MapSyllableRef`, `MapMember`, `MapBand` (no loose; `rhymeBand`), `MapGroup`, `RhymeMapResponse`, `RhymeMapErrorCode` |
 | `android/core/model/src/test/.../RhymeMapDtoTest.kt` | DTO encoding / decoding / round-trip tests |
 
-Phase 2 (planned): `backend/app/services/phonetics/{front_index.py, spelling_index.py, map/}`,
-`backend/app/services/rhyme_map_service.py`, endpoint in `backend/app/api/nlp.py`,
+Map backend (`feat/rhyme-map-backend`):
+
+| File | Role / key exports |
+|---|---|
+| `backend/app/services/phonetics/map/__init__.py` | `build_map` and the engine types |
+| `backend/app/services/phonetics/map/types.py` | `MapCell`, `MapLine`, `RhymeMode`, `SoundMode`, `SpellingMode`, `MapMode`, `CellRef`, `MapCandidate`, `MapMember`, `MapGroup` (frozen; `syllable_count`, `lines_covered`, `first`) |
+| `backend/app/services/phonetics/map/candidates.py` | `rhyme_candidates`, `sound_candidates`, `spelling_candidates`, `word_key` |
+| `backend/app/services/phonetics/map/pairs.py` | `PairEdge`, `PairGraph` (`edge`, `conflict`, `raw`, `pair`, `similarity`, `conflicts`), `rhyme_graph`, `sound_graph`, `conflicting` |
+| `backend/app/services/phonetics/map/cluster.py` | `average_linkage(similarity, cannot, min_score)` |
+| `backend/app/services/phonetics/map/resolve.py` | `fit_group`, `refit_with`, `resolve_overlaps` |
+| `backend/app/services/phonetics/map/spelling.py` | `spelling_groups`, `spelling_band` |
+| `backend/app/services/phonetics/map/cells.py` | `word_cells`, `tail_cells`, `lead_cells`, `spelling_cells` |
+| `backend/app/services/phonetics/map/labels.py` | `rhyme_label`, `sound_label` |
+| `backend/app/services/phonetics/map/order.py` | `order_groups` |
+| `backend/app/services/phonetics/map/build.py` | `build_map(lines, mode, *, snippet_id, dialect)` |
+| `backend/app/services/rhyme_map_service.py` | `rhyme_map`, `resolve_map_range`, `MapRange`, `mode_of`, `map_line`, `group_model`, `MapErrorCode`, `RhymeMapError`, `MapRangeInvalidError` |
+| `backend/app/api/nlp.py` | `POST /api/nlp/rhyme-map` (`rhyme_map`), `map_http_error` |
+| `backend/tests/rhyme_map/` | per-module unit tests, realistic fixtures (`test_build.py`), service and route tests |
+
+Phase 2 (planned): `backend/app/services/phonetics/{front_index.py, spelling_index.py}`,
 `backend/app/services/rhyme_pattern/sets.py`, prefix handling in `rhyme_suggest_service.py`,
 `rhyme_pattern/suggest.py`, `rhyme_pattern_service.py`, `word_bank/rhymes`; web API client, map store,
 overlay, sidebar switch, sets list; Android repository, map view-model, overlay, sheet switch, sets list.
@@ -375,7 +467,7 @@ overlay, sidebar switch, sets list; Android repository, map view-model, overlay,
 - In prefix mode, `line_matches` is empty and `line_match_total` 0; `rhythm_fit` is not applied.
 - The anchor itself and candidates whose text equals the anchor's (case-insensitive) are never
   suggested in prefix mode.
-- Map: every grid cell belongs to at most one group; every group has >= 2 members and a band of
+- Map: the engine is pure and deterministic (same lines and mode, same groups); every grid cell belongs to at most one group; every group has >= 2 members and a band of
   perfect / strong / near; `colour` = response position < 24; members in reading order; two members
   never end in the same word (rhyme) or start with the same word (sound prefix).
 - Sets: one pick per slot in slot order; no repeated text or last word within a set; `band` =

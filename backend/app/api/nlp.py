@@ -22,6 +22,7 @@ from app.schemas.rhyme_pattern import (
     PatternSuggestRequest,
     PatternSuggestResponse,
 )
+from app.schemas.rhyme_map import RhymeMapErrorBody, RhymeMapErrorResponse, RhymeMapRequest, RhymeMapResponse
 from app.services.nlp.syllabifier import syllabify_text
 from app.services.nlp.similarity_service import compute_tfidf_similarity
 from app.services.nlp.tsne_service import compute_tsne
@@ -29,7 +30,14 @@ from app.services.nlp.rhyme_service import find_rhymes, find_rhymes_in_texts
 from app.services.nlp.search_service import search_snippets
 from app.services.nlp.embedding_service import compute_embedding
 from app.services.rest_marks import display_text
-from app.services import recording_service, rhyme_pattern_service, rhyme_suggest_service, snippet_service
+from app.services import (
+    recording_service,
+    rhyme_map_service,
+    rhyme_pattern_service,
+    rhyme_suggest_service,
+    snippet_service,
+)
+from app.services.rhyme_map_service import RhymeMapError
 from app.services.rhyme_pattern.errors import PatternError
 from app.services.placements.errors import PlacementNotFoundError
 from app.services.phonetics.errors import DialectRuleError, PronunciationError, RhymeQueryError
@@ -230,5 +238,29 @@ async def rhyme_pattern_suggest(
         raise expression_http_error(exc) from exc
     except PatternError as exc:
         raise pattern_http_error(exc) from exc
+    except (RhymeQueryError, DialectRuleError, PronunciationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def map_http_error(exc: RhymeMapError) -> HTTPException:
+    """``detail = {"error": "map_range_invalid", "message"}``."""
+    return HTTPException(status_code=exc.status, detail=RhymeMapErrorBody(error=exc.code.value, message=exc.message).model_dump())
+
+
+@router.post("/api/nlp/rhyme-map", response_model=RhymeMapResponse, responses={422: {"model": RhymeMapErrorResponse}})
+async def rhyme_map(
+    req: RhymeMapRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Groups of syllables that rhyme (or share a prefix) across 1..16 lines of one snippet
+    (docs/features/rhyme_map.md#rhyme-map)."""
+    repo = rhyme_pattern_service.DbPatternRepository(db)
+    try:
+        return await rhyme_map_service.rhyme_map(req, str(user.id), repo)
+    except (CanvasNotFoundError, SnippetNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RhymeMapError as exc:
+        raise map_http_error(exc) from exc
     except (RhymeQueryError, DialectRuleError, PronunciationError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
