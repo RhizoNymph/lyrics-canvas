@@ -282,6 +282,36 @@ class PatternSetModel(BaseModel):
   first), then mean similarity desc, then score desc.
 - Works in prefix mode too (picks come from the prefix columns).
 
+### Implementation (`feat/pattern-sets-backend`)
+
+`backend/app/services/rhyme_pattern/sets.py` is pure and generic over the pick payload:
+`ranked_sets(columns: Sequence[Sequence[SetOption[T]]], order, limit, *, top=SET_TOP, beam=SET_BEAM)`.
+`SetOption(item, id, text, score, fits, similarity)`; `RankedSet(picks, score, weakest, mean, fits,
+band, similarity)`.
+
+```
+page_slots(slots, ranked, orders, order_applied, params, ...)
+  ColumnModels: PatternCandidateModel per (slot, position), built once, shared by pages and sets
+  slot_sets: columns = SetOption per model at positions [0, 12) of each ordered column
+    ranked_sets: partials = [empty]
+      per slot: extend every partial with every option, skipping one whose text key
+        (lowercase, whitespace collapsed) or last_word (last token, letters only, else the lowercased
+        token) is already used; sort by the order key; keep the first 200
+      -> the first set_limit complete sets
+  pattern_set_model: SetPickModel(slot_id, candidate = the column's model)
+```
+
+- Order keys (on the rounded `score`): rhyme `(-score, -weakest, pick ids)`; meaning
+  `(band rank of weakest, -similarity (None last), -score, -weakest, pick ids)`. The beam prunes
+  partial sets with the same key (partial `fits / len(picks)`), so the final ranking equals the
+  exhaustive one whenever the beam never overflows (12^2 = 144 < 200: exact for 1..2 slots).
+- `order` is `order_applied`: after a meaning fallback the sets use rhyme order and `similarity` is null.
+- `score` and `mean` are rounded to 4 decimals; `weakest` is the weakest pick's own score;
+  `similarity` = `wire_similarity(mean of the picks' similarities)`.
+- Pick ids are candidate ids (`dict:<word>`, `note:<sid>:<line>:<start>-<end>`).
+- Prefix mode needs nothing extra here: sets read whatever candidate models the columns hold.
+- Log: `rhyme_pattern.suggest ... sets=<count>`.
+
 ## Clients
 
 Wire types (spec branch): TS in `frontend/src/types/` and Kotlin in
@@ -359,9 +389,15 @@ Spec branch:
 | `android/core/model/.../RhymeMap.kt` | `MapLimits`, `RhymeMapRequest`, `MapSyllableRef`, `MapMember`, `MapBand` (no loose; `rhymeBand`), `MapGroup`, `RhymeMapResponse`, `RhymeMapErrorCode` |
 | `android/core/model/src/test/.../RhymeMapDtoTest.kt` | DTO encoding / decoding / round-trip tests |
 
+Phase 2, done: `backend/app/services/rhyme_pattern/sets.py` (pure beam search), sets wiring in
+`rhyme_pattern/suggest.py` (`ColumnModels`, `slot_sets`, `page_slots(..., order, ...)`),
+`rhyme_pattern/models.py` (`pattern_set_model`), `rhyme_pattern_service.py` (`sets` / `set_limit`
+into `SuggestParams`); tests `backend/tests/rhyme_pattern/test_sets.py`, `test_suggest_sets.py`, route
+tests in `test_pattern_route.py`.
+
 Phase 2 (planned): `backend/app/services/phonetics/{front_index.py, spelling_index.py, map/}`,
 `backend/app/services/rhyme_map_service.py`, endpoint in `backend/app/api/nlp.py`,
-`backend/app/services/rhyme_pattern/sets.py`, prefix handling in `rhyme_suggest_service.py`,
+prefix handling in `rhyme_suggest_service.py`,
 `rhyme_pattern/suggest.py`, `rhyme_pattern_service.py`, `word_bank/rhymes`; web API client, map store,
 overlay, sidebar switch, sets list; Android repository, map view-model, overlay, sheet switch, sets list.
 
@@ -406,7 +442,7 @@ Spec (first): `feat/rhyme-map-spec`. Phase 2, all from the spec branch, in paral
 1. `feat/rhyme-map-backend`: `phonetics/map/`, `services/rhyme_map_service.py`, endpoint in `api/nlp.py`.
 2. `feat/prefix-match-backend`: front / spelling indexes, `match` handling in rhyme-suggest, pattern
    suggest columns, word bank rhymes.
-3. `feat/pattern-sets-backend`: sets in pattern suggest (`services/rhyme_pattern/sets.py`).
+3. `feat/pattern-sets-backend`: sets in pattern suggest (`services/rhyme_pattern/sets.py`). Done.
 4. `feat/web-editor-rhyme-map`: editor action, overlay, legend, use-as-slot, API client.
 5. `feat/web-prefix-and-sets`: sidebar switch, sets list, word bank switch.
 6. `feat/android-editor-rhyme-map`: same as 4 on Android.

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from app.schemas.rhyme import RhymeGridLineModel, RhymeSyllable, Slot
 from app.schemas.rhyme_pattern import (
@@ -12,7 +12,9 @@ from app.schemas.rhyme_pattern import (
     PatternLineModel,
     PatternSlotModel,
     PatternSpanModel,
+    PatternSetModel,
     PatternWordModel,
+    SetPickModel,
 )
 from app.services.nlp.syllabifier import syllabify_text
 from app.services.phonetics.pattern.candidates import SlotCandidate
@@ -20,6 +22,7 @@ from app.services.phonetics.pattern.types import PatternSlot, PatternSpan
 from app.services.phonetics.sources.base import Candidate, SourceName
 from app.services.phonetics.types import Unit
 from app.services.rhyme_pattern.resolve import PatternLine, PatternRange
+from app.services.rhyme_pattern.sets import RankedSet
 from app.services.rhyme_suggest_service import candidate_model, unit_model
 from app.services.phonetics.units import stress_string
 
@@ -119,3 +122,16 @@ def line_match_model(
 ) -> LineMatchModel:
     model = unit_model(unit, grid_data).model_copy(update={"text": display})
     return LineMatchModel(unit=model, hits=hits, slots_hit=len(hits), score=sum(h.score for h in hits) / len(hits))
+
+
+def pattern_set_model(slot_ids: Sequence[str], found: RankedSet[PatternCandidateModel]) -> PatternSetModel:
+    """A ranked set as sent; each pick's candidate is the column's own model object."""
+    return PatternSetModel(
+        picks=[SetPickModel(slot_id=slot_id, candidate=pick.item) for slot_id, pick in zip(slot_ids, found.picks, strict=True)],
+        score=found.score,
+        weakest=found.weakest,
+        mean=found.mean,
+        fits=found.fits,
+        band=found.band,
+        similarity=found.similarity,
+    )
