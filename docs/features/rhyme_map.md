@@ -281,30 +281,48 @@ class PatternSetModel(BaseModel):
 - `order="rhyme"`: score desc, weakest desc, then pick ids. `order="meaning"`: band of weakest (perfect
   first), then mean similarity desc, then score desc.
 - Works in prefix mode too (picks come from the prefix columns).
+- Diversity (added before the clients ship): (1) homophones collapse per slot before the beam:
+  candidates with an identical full pronunciation (`syllables` as sent, dialect applied: onset,
+  nucleus, coda, stress; e.g. blond / blonde, eddie / eddy) keep only the first in column order, then
+  the top 12 distinct ones are used (`SET_TOP`); (2) after ranking, greedy selection: walk the ranked
+  sets (at most the 200 the beam keeps) and skip a set while one of its picks (lowercased text) is
+  already in `MAX_PICK_REUSE = 2` selected sets, until `set_limit`; only if that runs out, the skipped
+  sets fill in, in rank order, after the selected ones. So the response is in rank order except for a
+  trailing filled run.
 
 ### Implementation (`feat/pattern-sets-backend`)
 
 `backend/app/services/rhyme_pattern/sets.py` is pure and generic over the pick payload:
 `ranked_sets(columns: Sequence[Sequence[SetOption[T]]], order, limit, *, top=SET_TOP, beam=SET_BEAM)`.
-`SetOption(item, id, text, score, fits, similarity)`; `RankedSet(picks, score, weakest, mean, fits,
-band, similarity)`.
+`SetOption(item, id, text, score, fits, similarity, sound)`; `RankedSet(picks, score, weakest, mean,
+fits, band, similarity)`. Also `distinct_sounds`, `beam_sets`, `select_diverse` and the constants
+`SET_TOP = 12`, `SET_BEAM = 200`, `MAX_PICK_REUSE = 2`.
 
 ```
 page_slots(slots, ranked, orders, order_applied, params, ...)
   ColumnModels: PatternCandidateModel per (slot, position), built once, shared by pages and sets
-  slot_sets: columns = SetOption per model at positions [0, 12) of each ordered column
-    ranked_sets: partials = [empty]
-      per slot: extend every partial with every option, skipping one whose text key
-        (lowercase, whitespace collapsed) or last_word (last token, letters only, else the lowercased
-        token) is already used; sort by the order key; keep the first 200
-      -> the first set_limit complete sets
+  slot_sets: each column as a lazy iterator of SetOption (sound = candidate_sound(model))
+    ranked_sets(columns, order, set_limit):
+      distinct_sounds: per column, first option of each sound in column order, the first 12 such
+        (reads the column only as far as needed)
+      beam_sets: partials = [empty]
+        per slot: extend every partial with every option, skipping one whose text key
+          (lowercase, whitespace collapsed) or last_word (last token, letters only, else the lowercased
+          token) is already used; sort by the order key; keep the first 200
+      select_diverse(ranked, set_limit, MAX_PICK_REUSE=2): walk in rank order, skip a set while one of
+        its picks' text keys is already in 2 selected sets; stop at set_limit; then append skipped sets
+        in rank order until set_limit
   pattern_set_model: SetPickModel(slot_id, candidate = the column's model)
 ```
 
 - Order keys (on the rounded `score`): rhyme `(-score, -weakest, pick ids)`; meaning
   `(band rank of weakest, -similarity (None last), -score, -weakest, pick ids)`. The beam prunes
   partial sets with the same key (partial `fits / len(picks)`), so the final ranking equals the
-  exhaustive one whenever the beam never overflows (12^2 = 144 < 200: exact for 1..2 slots).
+  exhaustive one whenever the beam never overflows (12^2 = 144 < 200: exact for 1..2 slots). The
+  diverse selection then reorders only by moving skipped sets after the selected ones.
+- `sound` is `candidate_sound` in `rhyme_pattern/suggest.py`: the candidate's `syllables` as sent
+  (dialect applied), so a dialect merge also merges homophones. An option with no sound never
+  collapses (pure tests only; every candidate model has syllables).
 - `order` is `order_applied`: after a meaning fallback the sets use rhyme order and `similarity` is null.
 - `score` and `mean` are rounded to 4 decimals; `weakest` is the weakest pick's own score;
   `similarity` = `wire_similarity(mean of the picks' similarities)`.
@@ -415,7 +433,8 @@ overlay, sidebar switch, sets list; Android repository, map view-model, overlay,
   perfect / strong / near; `colour` = response position < 24; members in reading order; two members
   never end in the same word (rhyme) or start with the same word (sound prefix).
 - Sets: one pick per slot in slot order; no repeated text or last word within a set; `band` =
-  `band_of(weakest)`.
+  `band_of(weakest)`; no two homophones from one slot across all sets; a pick's lowercased text is in
+  at most 2 sets unless the sets ran out (the filled tail).
 - Wire: absent `match` = "rhyme", absent `prefix_mode` = "sound", absent `sets` = `[]`; clients send
   match fields only when they differ from the default (except Android's `RhymeMapRequest`).
 

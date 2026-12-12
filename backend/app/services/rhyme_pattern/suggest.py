@@ -6,7 +6,7 @@ data and runs ``compute`` in a worker thread.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from app.schemas.rhyme_pattern import LineMatchHit, LineMatchModel, PatternCandidateModel, PatternSetModel
@@ -21,7 +21,7 @@ from app.services.phonetics.sources.base import SourceName
 from app.services.phonetics_service import note_unit, split_lines
 from app.services.rhyme_pattern.models import line_match_model, pattern_candidate_model, pattern_set_model
 from app.services.rhyme_pattern.resolve import PatternLine, pattern_line
-from app.services.rhyme_pattern.sets import SET_TOP, SetOption, ranked_sets
+from app.services.rhyme_pattern.sets import SetOption, ranked_sets
 from app.services.rhyme_suggest_service import SnippetRecord, fits_slot, snippet_phonetics
 from app.schemas.rhyme import Slot
 from app.services.rhyme_order import OrderName, Ordered, rhyme_order
@@ -222,17 +222,30 @@ class ColumnModels:
         return [self.model(slot_index, i) for i in range(start, stop)]
 
 
+def candidate_sound(c: PatternCandidateModel) -> tuple[tuple[tuple[str, ...], str, tuple[str, ...], int], ...]:
+    """The candidate's full pronunciation as sent (dialect applied): equal sounds are homophones."""
+    return tuple((tuple(s.onset), s.nucleus, tuple(s.coda), s.stress) for s in c.syllables)
+
+
+def _set_options(models: ColumnModels, slot_index: int, size: int) -> Iterator[SetOption[PatternCandidateModel]]:
+    """The column's options in order, building each candidate model only when the set search reads it."""
+    for position in range(size):
+        c = models.model(slot_index, position)
+        yield SetOption(
+            item=c, id=c.id, text=c.text, score=c.score, fits=c.fits_slot, similarity=c.similarity, sound=candidate_sound(c)
+        )
+
+
 def slot_sets(
-    slots: Sequence[SlotRequest], models: ColumnModels, order: OrderName, set_limit: int
+    slots: Sequence[SlotRequest],
+    models: ColumnModels,
+    orders: Sequence[Sequence[Ordered[Ranked]]],
+    order: OrderName,
+    set_limit: int,
 ) -> list[PatternSetModel]:
-    """Ranked sets over each column's first ``SET_TOP`` candidates (full ordered list, not the page)."""
-    columns = [
-        [
-            SetOption(item=c, id=c.id, text=c.text, score=c.score, fits=c.fits_slot, similarity=c.similarity)
-            for c in models.window(i, 0, SET_TOP)
-        ]
-        for i in range(len(slots))
-    ]
+    """Ranked, diverse sets over each column's first ``SET_TOP`` distinct-sound candidates (full ordered
+    list, not the page)."""
+    columns = [_set_options(models, i, len(ordered)) for i, ordered in enumerate(orders)]
     return [pattern_set_model([s.id for s in slots], found) for found in ranked_sets(columns, order, set_limit)]
 
 
@@ -252,7 +265,7 @@ def page_slots(
     for i, (request, ordered) in enumerate(zip(slots, orders)):
         offset = params.offsets.get(request.id, 0)
         pages.append(SlotPage(candidates=models.window(i, offset, offset + params.limit), total=len(ordered)))
-    sets = slot_sets(slots, models, order, params.set_limit) if params.sets else []
+    sets = slot_sets(slots, models, orders, order, params.set_limit) if params.sets else []
     matches = (
         line_matches(slots, ranked.note_hits, notes, dialect, params.exclude) if params.line_matches and notes else []
     )

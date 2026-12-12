@@ -1,10 +1,15 @@
 """Ranked word sets for the next line(s): one pick per pattern slot (docs/features/rhyme_map.md#ranked-sets).
 
 Pure. Input: each slot's column in its final order (after ``order``, before paging), as
-``SetOption`` values wrapping whatever the caller shows (the column's candidate models). A beam
-search goes slot by slot over each column's first ``SET_TOP`` options, keeping the best ``SET_BEAM``
-partial sets by the requested order's key, and never lets a set repeat a word (same text
-case-insensitively, or same last word).
+``SetOption`` values wrapping whatever the caller shows (the column's candidate models).
+
+1. Homophones collapse per column: of options with the same full pronunciation (``sound``), only
+   the first in column order stays; the search uses the first ``SET_TOP`` distinct ones.
+2. A beam search goes slot by slot, keeping the best ``SET_BEAM`` partial sets by the requested
+   order's key, and never lets a set repeat a word (same text case-insensitively, or same last word).
+3. Greedy diverse selection over the ranked sets: a set is skipped while one of its picks (lowercased
+   text) is already in ``MAX_PICK_REUSE`` selected sets; when the walk ends short of the limit, the
+   skipped sets fill in, in rank order, after the selected ones.
 
     score = (0.6 * weakest + 0.4 * mean) * (0.85 + 0.15 * fits / len(picks))
 
@@ -15,7 +20,7 @@ first), mean similarity desc, score desc, then the rhyme keys.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
@@ -24,6 +29,7 @@ from app.services.rhyme_order import BAND_RANK, Band, OrderName, band_of, wire_s
 
 SET_TOP = 12  # options per slot column the search looks at
 SET_BEAM = 200  # partial sets kept after each slot
+MAX_PICK_REUSE = 2  # selected sets a pick (lowercased text) may appear in before a set using it is skipped
 SET_DECIMALS = 4
 
 WEAKEST_WEIGHT = 0.6
@@ -40,7 +46,8 @@ class SetSearchError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class SetOption(Generic[T]):
-    """One candidate of a slot column. ``similarity`` is set only when meaning order was applied."""
+    """One candidate of a slot column. ``similarity`` is set only when meaning order was applied.
+    ``sound`` is the full pronunciation (equal sounds are homophones); None never collapses."""
 
     item: T
     id: str
@@ -48,6 +55,7 @@ class SetOption(Generic[T]):
     score: float
     fits: bool
     similarity: float | None
+    sound: Hashable | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,21 +144,32 @@ def _extend(partial: _Partial[T] | None, option: SetOption[T], order: OrderName)
     return _Partial(_build((*partial.ranked.picks, option), order), partial.texts | {text}, partial.words | {word})
 
 
-def ranked_sets(
-    columns: Sequence[Sequence[SetOption[T]]],
-    order: OrderName,
-    limit: int,
-    *,
-    top: int = SET_TOP,
-    beam: int = SET_BEAM,
-) -> list[RankedSet[T]]:
-    """The best ``limit`` sets with one pick from each column's first ``top`` options, in ``order``.
+def distinct_sounds(column: Iterable[SetOption[T]], top: int = SET_TOP) -> list[SetOption[T]]:
+    """The first ``top`` options of ``column`` with distinct sounds (first in column order wins).
+    Reads ``column`` only as far as needed."""
+    seen: set[Hashable] = set()
+    kept: list[SetOption[T]] = []
+    if top < 1:
+        return kept
+    for option in column:
+        if option.sound is not None:
+            if option.sound in seen:
+                continue
+            seen.add(option.sound)
+        kept.append(option)
+        if len(kept) >= top:
+            break
+    return kept
 
-    Empty when there are no columns, a column is empty, or every combination repeats a word.
-    ``order`` is the order actually applied to the columns (``"rhyme"`` after a meaning fallback).
-    """
-    if limit < 1 or top < 1 or beam < 1:
-        raise SetSearchError(f"limit, top and beam must be >= 1, got {limit}, {top}, {beam}")
+
+def beam_sets(
+    columns: Sequence[Sequence[SetOption[T]]], order: OrderName, *, beam: int = SET_BEAM
+) -> list[RankedSet[T]]:
+    """Every complete set the beam keeps (at most ``beam``), best first in ``order``.
+
+    Each column is used whole; empty when a column is empty or every combination repeats a word."""
+    if beam < 1:
+        raise SetSearchError(f"beam must be >= 1, got {beam}")
     if not columns or any(not column for column in columns):
         return []
     key = _sort_key(order)
@@ -159,12 +178,52 @@ def ranked_sets(
         grown = [
             extended
             for partial in partials
-            for option in column[:top]
+            for option in column
             if (extended := _extend(partial, option, order)) is not None
         ]
         if not grown:
             return []
         grown.sort(key=lambda p: key(p.ranked))
         partials = list(grown[:beam])
-    finished = [p.ranked for p in partials if p is not None]
-    return finished[:limit]
+    return [p.ranked for p in partials if p is not None]
+
+
+def select_diverse(ranked: Sequence[RankedSet[T]], limit: int, max_reuse: int = MAX_PICK_REUSE) -> list[RankedSet[T]]:
+    """Walk ``ranked`` in order, skipping a set while one of its picks (lowercased text) is already in
+    ``max_reuse`` selected sets, until ``limit``; then fill from the skipped sets in rank order."""
+    if limit < 1 or max_reuse < 1:
+        raise SetSearchError(f"limit and max_reuse must be >= 1, got {limit}, {max_reuse}")
+    uses: dict[str, int] = {}
+    selected: list[RankedSet[T]] = []
+    skipped: list[RankedSet[T]] = []
+    for candidate in ranked:
+        if len(selected) >= limit:
+            break
+        texts = [_text_key(p.text) for p in candidate.picks]
+        if any(uses.get(t, 0) >= max_reuse for t in texts):
+            skipped.append(candidate)
+            continue
+        selected.append(candidate)
+        for t in texts:
+            uses[t] = uses.get(t, 0) + 1
+    return selected + skipped[: limit - len(selected)]
+
+
+def ranked_sets(
+    columns: Sequence[Iterable[SetOption[T]]],
+    order: OrderName,
+    limit: int,
+    *,
+    top: int = SET_TOP,
+    beam: int = SET_BEAM,
+    max_reuse: int = MAX_PICK_REUSE,
+) -> list[RankedSet[T]]:
+    """Up to ``limit`` diverse sets with one pick from each column's first ``top`` distinct-sound
+    options, in ``order`` (the order actually applied: ``"rhyme"`` after a meaning fallback).
+
+    Empty when there are no columns, a column is empty, or every combination repeats a word.
+    """
+    if limit < 1 or top < 1 or beam < 1 or max_reuse < 1:
+        raise SetSearchError(f"limit, top, beam and max_reuse must be >= 1, got {limit}, {top}, {beam}, {max_reuse}")
+    pools = [distinct_sounds(column, top) for column in columns]
+    return select_diverse(beam_sets(pools, order, beam=beam), limit, max_reuse)
