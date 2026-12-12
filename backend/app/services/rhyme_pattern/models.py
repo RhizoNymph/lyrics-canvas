@@ -103,6 +103,7 @@ def pattern_candidate_model(
             score=found.scores[weakest],
             best_anchor_id=pattern_span_id(snippet_id, slot.members[weakest]),
             source=source,
+            prefix_letters=found.prefix_letters,
         ),
         Slot(syllable_count=slot.syllable_count, stress=slot.stress),
         grid_data,

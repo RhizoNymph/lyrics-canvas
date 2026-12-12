@@ -255,6 +255,13 @@ class CandidateSource(Protocol):
 Every candidate returned by a source has already been scored by the engine; sources never decide what
 counts as a rhyme.
 
+Prefix mode (`match="prefix"`, [rhyme_map.md](./rhyme_map.md#prefix-indexes-and-prefix-suggestions)):
+every source also implements `suggest_prefix(anchors, query: PrefixQuery, limit, exclude)`. The
+dictionary registry entry holds the rhyme index and the `PrefixIndexes` (`FrontIndex` + `SpellingIndex`)
+over the same units under the same `(dialect digest, include_rare)` key; `NotesSource` builds whichever
+index a request needs, lazily. Prefix candidates share a front with every anchor and carry the weakest
+anchor's score; spelling candidates carry `prefix_letters`.
+
 ### Snippet storage
 
 Migration `002_snippet_phonetics` adds two nullable JSONB columns to `snippets`:
@@ -384,6 +391,14 @@ Semantics:
 - Budget: dictionary query ≤ 200 ms warm, measured by a test.
 - `order` (default `"rhyme"`, today's order) and `"meaning"`: see the next section. Every candidate
   carries its `band`; `similarity` is null unless `order_applied` is `"meaning"`.
+- `match` / `prefix_mode` / `min_prefix_letters` (defaults `"rhyme"` / `"sound"` / 3): `match="prefix"`
+  returns words sharing a front (sound: front scorer at `k`, `min_score` applies; spelling: at least
+  `min_prefix_letters` shared leading letters, `min_score` unused) with **every** anchor, scored by the
+  weakest; note candidates are single words (`note:<snippet>:<line>:<i>-<i+1>`). Sources, tag filter,
+  `order`, paging, `slot` / `fits_slot` behave as in rhyme mode; `rhythm_fit` is ignored
+  (`rhythm_applied` false). The response echoes `match` / `prefix_mode` (left off the wire at their
+  defaults); spelling candidates carry `prefix_letters`. See
+  [rhyme_map.md](./rhyme_map.md#prefix-indexes-and-prefix-suggestions).
 - `rhythm_fit` (default false): when the first anchor is a snippet line or range whose syllables are
   all placed in the snippet's score, only candidates with the slot's syllable count are returned
   (filtered before paging and `total`), each with `rhythm_fit` in [0, 1], ordered band -> rhythm fit
@@ -568,7 +583,8 @@ Materializing (the brief's "promote") is the existing `POST /api/canvases/{id}/s
 | `backend/app/schemas/rhyme.py` | `RhymeSuggestRequest` / `RhymeSuggestResponse` and the unit, candidate (`RhymeSuggestCandidateModel` adds `rhythm_fit`), slot, weights and dialect models |
 | `backend/app/services/rhythm_fit/` | "Fit rhythm": slot rhythm from the anchor's score, fit score, rhythm order ([rhyme_rhythm_fit.md](./rhyme_rhythm_fit.md)) |
 | `backend/app/services/phonetics_service.py` | `compute_snippet_phonetics(_with_report)`, `reconcile`, `note_unit(s_from_phonetics)`, model conversions |
-| `backend/app/services/rhyme_suggest_service.py` | `suggest`, `SnippetRepository` protocol + `DbSnippetRepository`, anchor resolution, `rank`, `fits_slot`, `dedupe_note_suffixes`, `meaning_target`, response models |
+| `backend/app/services/rhyme_suggest_service.py` | `suggest` (rhyme and prefix), `SnippetRepository` protocol + `DbSnippetRepository`, anchor resolution, `rank`, `fits_slot`, `dedupe_note_suffixes`, `note_units` / `note_word_units`, `meaning_target`, response models |
+| `backend/app/services/phonetics/{front_index,spelling_index,prefix}.py`, `backend/app/services/match_options.py` | Prefix mode indexes, queries and request-option mapping ([rhyme_map.md](./rhyme_map.md#prefix-indexes-and-prefix-suggestions)) |
 | `backend/app/services/rhyme_order.py`, `backend/app/services/meaning/` | "Rhyme, then meaning": bands, ordering, embedding similarity (see [Rhyme, then meaning](#rhyme-then-meaning)) |
 | `backend/app/services/nlp/syllabifier.py` | Beat grid from engine phones |
 | `backend/app/services/nlp/rhyme_service.py` | Legacy `find_rhymes` / `find_rhymes_in_texts` on the engine |

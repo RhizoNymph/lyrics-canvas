@@ -614,7 +614,7 @@ Features Index:
     depends_on: [rhyme_view, tag_expressions, snippet_placements, rest_marks]
     doc: docs/features/rhyme_patterns.md
   rhyme_map:
-    description: "IN PROGRESS (spec merged first, then 7 phase-2 branches). Rhyme map, prefix matching and ranked sets. POST /api/nlp/rhyme-map colours the syllable cells that rhyme (or share a prefix) across 1..16 lines of one snippet (groups of >= 2 members, each cell in at most one group, <= 24 groups, colour = position; typed 422 map_range_invalid). Shared match options match rhyme|prefix, prefix_mode sound|spelling, min_prefix_letters 2..8 on rhyme-suggest, pattern suggest, word bank rhymes and rhyme-map; responses echo match / prefix_mode (defaults left off the wire); candidates carry prefix_letters. Front scorer (phonetics/front.py) mirrors score.py left to right with a first-syllable gate (same onset, vowel similarity >= 0.8) and the deepest coda left out; spelling prefix = shared leading letters. Shared vectors spec/prefix_vectors.json. Pattern suggest adds ranked word sets (one pick per slot, beam over the top 12 per column, no repeated word). Web and Android editors get a Rhymes in these lines action with a map overlay, a Rhyme | Prefix switch, a sets list and a word bank prefix view."
+    description: "IN PROGRESS (spec merged first, then 7 phase-2 branches). Rhyme map, prefix matching and ranked sets. POST /api/nlp/rhyme-map colours the syllable cells that rhyme (or share a prefix) across 1..16 lines of one snippet (groups of >= 2 members, each cell in at most one group, <= 24 groups, colour = position; typed 422 map_range_invalid). Shared match options match rhyme|prefix, prefix_mode sound|spelling, min_prefix_letters 2..8 on rhyme-suggest, pattern suggest, word bank rhymes and rhyme-map; responses echo match / prefix_mode (defaults left off the wire); candidates carry prefix_letters. Front scorer (phonetics/front.py) mirrors score.py left to right with a first-syllable gate (same onset, vowel similarity >= 0.8) and the deepest coda left out; spelling prefix = shared leading letters. Shared vectors spec/prefix_vectors.json. Prefix backend (built): FrontIndex (first-syllable onset/nucleus buckets, front_score per distinct front) and SpellingIndex (sorted letters + bisect) beside the RhymeIndex in the dictionary registry (same cache key, built in the worker thread) and lazily in NotesSource; prefix mode on rhyme-suggest (every anchor, weakest score, note words as one-word units, rhythm fit ignored), pattern suggest columns (no line matches) and word bank rhymes (direct scoring; spelling needs no pronunciation); spelling ignores min_score. Pattern suggest adds ranked word sets (one pick per slot, beam over the top 12 per column, no repeated word). Web and Android editors get a Rhymes in these lines action with a map overlay, a Rhyme | Prefix switch, a sets list and a word bank prefix view."
     entry_points:
       - docs/features/rhyme_map.md
       - spec/prefix_vectors.json
@@ -624,6 +624,12 @@ Features Index:
       - backend/app/schemas/rhyme.py (MatchKind, PrefixMode, MatchOptions, MatchEcho)
       - backend/app/schemas/rhyme_pattern.py (sets, SetPickModel, PatternSetModel)
       - backend/app/schemas/word_bank.py (BankRhymesRequest match options)
+      - backend/app/services/phonetics/front_index.py (FrontIndex)
+      - backend/app/services/phonetics/spelling_index.py (SpellingIndex)
+      - backend/app/services/phonetics/prefix.py (PrefixQuery, PrefixIndexes, common_front)
+      - backend/app/services/match_options.py (prefix_query, applied_prefix_mode)
+      - backend/app/services/rhyme_pattern/suggest.py (rank_prefix_slots)
+      - backend/app/services/word_bank/rhymes.py (rank_prefix)
       - frontend/src/types/rhymeMap.ts
       - android/core/model/src/main/kotlin/dev/nymph/lyrics/model/RhymeMap.kt
     depends_on: [rhyme_view, rhyme_patterns, rhyme_meaning_order, word_bank, rest_marks]

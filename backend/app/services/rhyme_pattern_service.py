@@ -30,6 +30,7 @@ from app.services.phonetics.index import RhymeIndex
 from app.services.phonetics.pattern.detect import detect as detect_slots
 from app.services.phonetics.pattern.pair import PairScorer
 from app.services.phonetics.pattern.slots import summarize
+from app.services.phonetics.prefix import PrefixIndexes
 from app.services.phonetics.sources.dictionary import DictionarySource
 from app.services.rhyme_pattern.models import line_model, slot_model
 from app.services.rhyme_pattern.resolve import PatternRange, resolve_range, resolve_slots
@@ -55,6 +56,7 @@ from app.services.rhyme_suggest_service import (
     resolve_dialect,
     resolve_weights,
 )
+from app.services.match_options import applied_prefix_mode, prefix_query
 from app.services.tag_expr import parse
 
 logger = logging.getLogger(__name__)
@@ -90,6 +92,14 @@ DictionaryIndexFactory = Callable[[DialectMap, bool], RhymeIndex]
 def default_dictionary_index(dialect: DialectMap, include_rare: bool) -> RhymeIndex:
     """The process-wide dictionary index shared with rhyme-suggest."""
     return DictionarySource(dialect, None, include_rare).index()
+
+
+DictionaryPrefixFactory = Callable[[DialectMap, bool], PrefixIndexes]
+
+
+def default_dictionary_prefix(dialect: DialectMap, include_rare: bool) -> PrefixIndexes:
+    """The process-wide dictionary prefix indexes (same cache entry as the rhyme index)."""
+    return DictionarySource(dialect, None, include_rare).prefix_indexes()
 
 
 async def _load(req: PatternLines, user_id: str, repo: PatternRepository) -> SnippetRecord:
@@ -128,9 +138,14 @@ async def detect(req: PatternDetectRequest, user_id: str, repo: PatternRepositor
 
 
 async def _note_spans(
-    req: PatternSuggestRequest, user_id: str, repo: PatternRepository, rng: PatternRange, dialect: DialectMap
+    req: PatternSuggestRequest,
+    user_id: str,
+    repo: PatternRepository,
+    rng: PatternRange,
+    dialect: DialectMap,
+    line_matches: bool,
 ) -> NoteSpans | None:
-    if "notes" not in req.sources and not req.line_matches:
+    if "notes" not in req.sources and not line_matches:
         return None
     tag_filter = parse(req.tag_filter) if req.tag_filter else None
     records = [r for r in await repo.user_snippets(user_id) if matches_filter(r, tag_filter)]
@@ -146,9 +161,11 @@ async def suggest(
     dictionary: DictionaryIndexFactory | None = None,
     meaning: MeaningService | None = None,
     embeddings: SnippetEmbeddingStore | None = None,
+    dictionary_prefix: DictionaryPrefixFactory | None = None,
 ) -> PatternSuggestResponse:
     """Per-slot candidates and line matches. ``order="meaning"`` re-orders each slot column against
-    the request's snippet (needs ``meaning``; otherwise ``order_applied="rhyme"``)."""
+    the request's snippet (needs ``meaning``; otherwise ``order_applied="rhyme"``). ``match="prefix"``
+    lists units sharing a front with every slot member and no line matches."""
     started = time.perf_counter()
     # an invalid filter is a request error before anything is looked up (TagExpressionError)
     if req.tag_filter:
@@ -159,8 +176,10 @@ async def suggest(
     rng = resolve_range(record, req.line_start, req.line_end)
     resolved = resolve_slots(rng, req.slots, dialect)
     scorer = PairScorer(0.0, weights)
-    slots = [SlotRequest(s.id, summarize(s.members, scorer, rng.line_count, s.k)) for s in resolved]
-    notes = await _note_spans(req, user_id, repo, rng, dialect)
+    slots = [SlotRequest(s.id, summarize(s.members, scorer, rng.line_count, s.k), front_k=s.k) for s in resolved]
+    query = prefix_query(req, min_score=req.min_score, k=None)
+    line_matches = req.line_matches and query is None
+    notes = await _note_spans(req, user_id, repo, rng, dialect, line_matches)
     factory = dictionary or default_dictionary_index
     params = SuggestParams(
         snippet_id=record.id,
@@ -170,12 +189,16 @@ async def suggest(
         weights=weights,
         limit=req.limit,
         offsets=dict(req.offsets),
-        line_matches=req.line_matches,
+        line_matches=line_matches,
         line_match_limit=req.line_match_limit,
         line_match_offset=req.line_match_offset,
+        prefix=query,
     )
 
     def rank():
+        if query is not None:
+            prefix = (dictionary_prefix or default_dictionary_prefix)(dialect, req.include_rare) if "dictionary" in req.sources else None
+            return rank_slots(slots, params, notes, None, prefix)
         index = factory(dialect, req.include_rare) if "dictionary" in req.sources else None
         return rank_slots(slots, params, notes, index)
 
@@ -198,13 +221,15 @@ async def suggest(
         line_match_total=result.line_match_total,
         elapsed_ms=_elapsed(started),
         order_applied=ordered.applied,
+        match=req.match,
+        prefix_mode=applied_prefix_mode(req),
     )
     logger.info(
         "rhyme_pattern.suggest snippet=%s lines=%d slots=%d candidates=%s line_matches=%d sources=%s tag_filter=%s "
-        "order=%s order_applied=%s elapsed_ms=%.1f",
+        "order=%s order_applied=%s match=%s prefix_mode=%s elapsed_ms=%.1f",
         record.id, rng.line_count, len(slots), ",".join(str(p.total) for p in result.pages), result.line_match_total,
         ",".join(req.sources), req.tag_filter is not None and bool(req.tag_filter.strip()), req.order, ordered.applied,
-        response.elapsed_ms,
+        req.match, applied_prefix_mode(req), response.elapsed_ms,
     )
     return response
 

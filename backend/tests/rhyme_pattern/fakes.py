@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 
 from app.services.phonetics.dialect import DialectMap
 from app.services.phonetics.index import RhymeIndex
+from app.services.phonetics.prefix import PrefixIndexes
 from app.services.phonetics.types import Provenance
 from app.services.phonetics.units import dict_unit_id, unit_from_text
 from tests.fakes import FakeRepository, make_record
@@ -67,3 +68,8 @@ def pattern_repo() -> FakePatternRepository:
         repo.snippets[record.id] = record
         repo.placements[record.id] = canvases
     return repo
+
+
+def fake_dictionary_prefix(dialect: DialectMap, include_rare: bool, words: tuple[str, ...] = PATTERN_DICT_WORDS) -> PrefixIndexes:
+    """Prefix indexes over the same fake dictionary words."""
+    return PrefixIndexes.build(fake_dictionary_index(dialect, include_rare, words).units(), dialect)

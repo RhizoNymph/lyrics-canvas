@@ -86,6 +86,10 @@ class RhymeIndex:
     def get(self, unit_id: str) -> Unit | None:
         return self._units.get(unit_id)
 
+    def units(self) -> list[Unit]:
+        """Every indexed unit, in insertion order."""
+        return list(self._units.values())
+
     def insert(self, unit: Unit) -> None:
         if unit.dialect_digest != self._digest:
             raise RhymeIndexError(f"unit {unit.id!r} was built with dialect {unit.dialect_digest[:8]}, index uses {self._digest[:8]}")

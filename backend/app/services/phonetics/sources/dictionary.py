@@ -1,4 +1,9 @@
-"""Dictionary source: a process-wide RhymeIndex over the CMU dictionary, built lazily."""
+"""Dictionary source: process-wide rhyme and prefix indexes over the CMU dictionary, built lazily.
+
+The registry builds a ``RhymeIndex`` and the ``PrefixIndexes`` (front + spelling) over the same
+units together, under one cache key (dialect digest, include_rare). Callers reach it from worker
+threads (``asyncio.to_thread``), never on the event loop: a cold build takes seconds.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +12,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Sequence
 
@@ -16,8 +22,9 @@ from wordfreq import iter_wordlist, zipf_frequency
 from app.services.phonetics.dialect import DEFAULT_DIALECT_MAP, DialectMap
 from app.services.phonetics.errors import PronunciationError
 from app.services.phonetics.index import RhymeIndex
+from app.services.phonetics.prefix import PrefixIndexes, PrefixQuery
 from app.services.phonetics.score import ScoreWeights
-from app.services.phonetics.sources.base import Candidate, SourceName, suggest_from_index
+from app.services.phonetics.sources.base import Candidate, SourceName, suggest_from_index, suggest_prefix_from_indexes
 from app.services.phonetics.syllables import parse_phones, syllabify_phones
 from app.services.phonetics.types import Pronunciation, PronunciationSource, Provenance, Unit, WordPronunciation
 from app.services.phonetics.units import build_unit, dict_unit_id
@@ -79,21 +86,40 @@ def build_dictionary_index(dialect: DialectMap, include_rare: bool) -> RhymeInde
     return index
 
 
+@dataclass(frozen=True, slots=True)
+class DictionaryIndexes:
+    """The rhyme index and the prefix indexes over the same dictionary units."""
+
+    rhyme: RhymeIndex
+    prefix: PrefixIndexes
+
+
+def build_dictionary_indexes(dialect: DialectMap, include_rare: bool) -> DictionaryIndexes:
+    rhyme = build_dictionary_index(dialect, include_rare)
+    started = time.perf_counter()
+    prefix = PrefixIndexes.build(rhyme.units(), dialect)
+    logger.info(
+        "phonetics.dictionary.prefix_built units=%d include_rare=%s dialect=%s elapsed_ms=%.0f",
+        len(prefix), include_rare, dialect.digest()[:8], (time.perf_counter() - started) * 1000,
+    )
+    return DictionaryIndexes(rhyme=rhyme, prefix=prefix)
+
+
 class _IndexRegistry:
     """Bounded LRU of built dictionary indexes keyed by (dialect digest, include_rare)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._indexes: OrderedDict[tuple[str, bool], RhymeIndex] = OrderedDict()
+        self._indexes: OrderedDict[tuple[str, bool], DictionaryIndexes] = OrderedDict()
 
-    def get(self, dialect: DialectMap, include_rare: bool) -> RhymeIndex:
+    def get(self, dialect: DialectMap, include_rare: bool) -> DictionaryIndexes:
         key = (dialect.digest(), include_rare)
         with self._lock:
             found = self._indexes.get(key)
             if found is not None:
                 self._indexes.move_to_end(key)
                 return found
-            built = build_dictionary_index(dialect, include_rare)
+            built = build_dictionary_indexes(dialect, include_rare)
             self._indexes[key] = built
             while len(self._indexes) > _MAX_CACHED_INDEXES:
                 self._indexes.popitem(last=False)
@@ -116,10 +142,21 @@ class DictionarySource:
         self._weights = weights
         self._include_rare = include_rare
 
-    def index(self, include_rare: bool | None = None) -> RhymeIndex:
+    def indexes(self, include_rare: bool | None = None) -> DictionaryIndexes:
         return _registry.get(self._dialect, self._include_rare if include_rare is None else include_rare)
+
+    def index(self, include_rare: bool | None = None) -> RhymeIndex:
+        return self.indexes(include_rare).rhyme
+
+    def prefix_indexes(self, include_rare: bool | None = None) -> PrefixIndexes:
+        return self.indexes(include_rare).prefix
 
     def suggest(
         self, anchors: Sequence[Unit], k: int, min_score: float, limit: int, exclude: frozenset[str]
     ) -> list[Candidate]:
         return suggest_from_index(self.index(), self.name, anchors, k, min_score, limit, exclude, self._weights)
+
+    def suggest_prefix(
+        self, anchors: Sequence[Unit], query: PrefixQuery, limit: int, exclude: frozenset[str]
+    ) -> list[Candidate]:
+        return suggest_prefix_from_indexes(self.prefix_indexes(), self.name, anchors, query, limit, exclude)
