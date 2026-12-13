@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.rhyme import (
     DialectMapModel,
+    MatchEcho,
+    MatchOptions,
     RhymeCandidateModel,
     RhymeGridLineModel,
     RhymeSyllable,
@@ -19,12 +21,14 @@ from app.schemas.rhyme import (
     ScoreWeightsModel,
     SourceName,
 )
-from app.services.rhyme_order import OrderName
+from app.services.rhyme_order import Band, OrderName
 
 MAX_PATTERN_LINES = 16
 MAX_PATTERN_SLOTS = 8
 MAX_SLOT_MEMBERS = MAX_PATTERN_LINES
 DETECT_MIN_SCORE = 0.75
+MAX_SET_LIMIT = 50
+DEFAULT_SET_LIMIT = 20
 
 
 class PatternLines(BaseModel):
@@ -96,7 +100,7 @@ class SlotSpec(BaseModel):
     k: int | None = Field(None, ge=1, le=4)
 
 
-class PatternSuggestRequest(PatternLines):
+class PatternSuggestRequest(PatternLines, MatchOptions):
     slots: list[SlotSpec] = Field(min_length=1, max_length=MAX_PATTERN_SLOTS)
     min_score: float = Field(0.5, ge=0.0, le=1.0)
     sources: list[SourceName] = Field(default_factory=lambda: ["notes", "dictionary"], min_length=1)
@@ -110,6 +114,9 @@ class PatternSuggestRequest(PatternLines):
     line_match_offset: int = Field(0, ge=0)
     # per slot column; line matches keep their order (docs/features/rhyme_view.md#rhyme-then-meaning)
     order: OrderName = "rhyme"
+    # ranked word sets for the next line(s): one pick per slot (docs/features/rhyme_map.md#ranked-sets)
+    sets: bool = True
+    set_limit: int = Field(DEFAULT_SET_LIMIT, ge=1, le=MAX_SET_LIMIT)
 
     @model_validator(mode="after")
     def _ids_unique_offsets_valid(self) -> "PatternSuggestRequest":
@@ -146,12 +153,31 @@ class LineMatchModel(BaseModel):
     score: float
 
 
-class PatternSuggestResponse(BaseModel):
+class SetPickModel(BaseModel):
+    slot_id: str
+    candidate: PatternCandidateModel
+
+
+class PatternSetModel(BaseModel):
+    """One ranked word set: a pick per request slot, slot order, no repeated word."""
+
+    picks: list[SetPickModel]
+    score: float  # (0.6 * weakest + 0.4 * mean) * (0.85 + 0.15 * fits / len(picks)), 4 decimals
+    weakest: float  # min pick score
+    mean: float  # mean pick score
+    fits: int = Field(ge=0)  # picks with fits_slot
+    band: Band  # band_of(weakest)
+    similarity: float | None  # mean pick similarity in meaning order, else None
+
+
+class PatternSuggestResponse(MatchEcho):
     slots: list[PatternSlotResult]
-    line_matches: list[LineMatchModel]
+    line_matches: list[LineMatchModel]  # empty in prefix mode
     line_match_total: int
     elapsed_ms: float
     order_applied: OrderName
+    # empty when sets is false or a slot has no candidates; an empty list is left off the wire
+    sets: list[PatternSetModel] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class PatternErrorBody(BaseModel):

@@ -4,6 +4,7 @@
  */
 import type { SnippetTag } from './index';
 import type { RhymeBand, RhymeOrder } from '@/lib/rhyme/order';
+import type { MatchEcho, MatchOptions } from './rhyme';
 
 /** A word or short phrase in the user's bank. `tags` are sorted by lower(name). */
 export interface BankWord {
@@ -40,7 +41,8 @@ export interface WordTagsResponse {
 /** The anchor of a "rhymes with" query: exactly one of a bank word id or a typed text. */
 export type RhymeAnchorInput = { kind: 'word'; wordId: string } | { kind: 'text'; text: string };
 
-export interface BankRhymesBody {
+/** `match: "prefix"` lists bank words sharing a front with the anchor ("Shares a prefix with"). */
+export interface BankRhymesBody extends MatchOptions {
   word_id?: string;
   text?: string;
   tag_filter?: string;
@@ -65,10 +67,12 @@ export interface BankRhymeMatch {
   band?: RhymeBand;
   /** Similarity to the anchor when meaning order was applied; null otherwise. */
   similarity?: number | null;
+  /** Shared leading letters; set only for match "prefix" with prefix_mode "spelling", null otherwise. */
+  prefix_letters?: number | null;
 }
 
 /** Matches sorted by score desc, match_depth desc, lower(text); in meaning order by band, then similarity. */
-export interface BankRhymesResponse {
+export interface BankRhymesResponse extends MatchEcho {
   anchor: BankRhymeAnchor;
   matches: BankRhymeMatch[];
   order_applied?: RhymeOrder;

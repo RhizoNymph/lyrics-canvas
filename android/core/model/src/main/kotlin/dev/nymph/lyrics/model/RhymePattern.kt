@@ -19,6 +19,10 @@ object PatternLimits {
     /** Candidates per slot page (the request `limit`) and line matches per page. */
     const val PAGE_SIZE: Int = 30
 
+    /** Ranked sets per suggest response: the server default and maximum `set_limit`. */
+    const val SET_LIMIT: Int = 20
+    const val MAX_SET_LIMIT: Int = 50
+
     /** Detection threshold default (`PatternDetectRequest.min_score`), and its bounds. */
     const val DETECT_MIN_SCORE: Double = 0.75
     const val DETECT_MIN_SCORE_FLOOR: Double = 0.3
@@ -133,6 +137,14 @@ data class PatternSuggestRequest(
     val dialect: DialectMap? = null,
     /** Per slot column ([RhymeOrder.MEANING]); line matches keep their order. Null (omitted) = rhyme order. */
     val order: RhymeOrder? = null,
+    /** Prefix columns when [MatchKind.PREFIX]; null (omitted) = rhyme. */
+    val match: MatchKind? = null,
+    @SerialName("prefix_mode") val prefixMode: PrefixMode? = null,
+    @SerialName("min_prefix_letters") val minPrefixLetters: Int? = null,
+    /** Ranked word sets; null (omitted) = the server default true. */
+    val sets: Boolean? = null,
+    /** 1..50; null (omitted) = the server default 20. */
+    @SerialName("set_limit") val setLimit: Int? = null,
 )
 
 /**
@@ -168,6 +180,8 @@ data class PatternCandidate(
     val band: RhymeBand? = null,
     /** Similarity to the pattern's snippet; null unless meaning order was applied. */
     val similarity: Double? = null,
+    /** Shared leading letters; set only for prefix match in spelling mode. */
+    @SerialName("prefix_letters") val prefixLetters: Int? = null,
 ) : RhymeUnitFields
 
 @Serializable
@@ -200,13 +214,42 @@ data class LineMatch(
     val score: Double,
 )
 
+/** One pick of a ranked set. */
+@Serializable
+data class SetPick(
+    @SerialName("slot_id") val slotId: String,
+    val candidate: PatternCandidate,
+)
+
+/** A ranked word set for the next line(s): one pick per request slot, slot order, no repeated word. */
+@Serializable
+data class PatternSet(
+    val picks: List<SetPick>,
+    /** (0.6 * weakest + 0.4 * mean) * (0.85 + 0.15 * fits / picks), 4 decimals. */
+    val score: Double,
+    val weakest: Double,
+    val mean: Double,
+    /** Picks that fit their slot. */
+    val fits: Int,
+    /** Band of [weakest]. */
+    val band: RhymeBand,
+    /** Mean pick similarity in meaning order; null otherwise. */
+    val similarity: Double? = null,
+)
+
 @Serializable
 data class PatternSuggestResponse(
     val slots: List<PatternSlotResult>,
+    /** Always empty in prefix mode. */
     @SerialName("line_matches") val lineMatches: List<LineMatch>,
     @SerialName("line_match_total") val lineMatchTotal: Int,
     @SerialName("elapsed_ms") val elapsedMs: Double,
     @SerialName("order_applied") val orderApplied: RhymeOrder = RhymeOrder.RHYME,
+    /** The match applied; the server omits the default. */
+    val match: MatchKind = MatchKind.RHYME,
+    @SerialName("prefix_mode") val prefixMode: PrefixMode = PrefixMode.SOUND,
+    /** Ranked sets; the server omits an empty list. */
+    val sets: List<PatternSet> = emptyList(),
 )
 
 /** The structured `detail.error` codes of the rhyme-pattern routes (422). */
