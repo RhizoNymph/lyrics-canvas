@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -33,6 +35,8 @@ import dev.nymph.lyrics.app.rhyme.pattern.PatternSession
 import dev.nymph.lyrics.app.rhyme.pattern.PatternViewModel
 import dev.nymph.lyrics.app.rhyme.pattern.SlotChip
 import dev.nymph.lyrics.app.rhyme.pattern.columnTitle
+import dev.nymph.lyrics.app.rhyme.match.MatchToggle
+import dev.nymph.lyrics.app.rhyme.match.prefixAnnotated
 import dev.nymph.lyrics.app.rhyme.order.BandHeader
 import dev.nymph.lyrics.app.rhyme.order.OrderNote
 import dev.nymph.lyrics.app.rhyme.order.RhymeOrderToggle
@@ -40,6 +44,7 @@ import dev.nymph.lyrics.app.rhyme.order.SimilarityLabel
 import dev.nymph.lyrics.app.rhyme.order.bandedKey
 import dev.nymph.lyrics.app.ui.theme.Palette
 import dev.nymph.lyrics.logic.rhyme.BandedItem
+import dev.nymph.lyrics.logic.rhyme.MatchChoice
 import dev.nymph.lyrics.logic.rhyme.rowBand
 import dev.nymph.lyrics.logic.rhyme.withBandHeaders
 import dev.nymph.lyrics.model.RhymeOrder
@@ -59,9 +64,12 @@ private val MIN_COLUMN_WIDTH = 140.dp
 /**
  * One independently scrollable list per on slot, in slot order, paged horizontally (no Cartesian
  * product): header (letter and key), rows (tap = pick for the tuple), and "More" for the next page.
- * Above them the order toggle ([order]); with meaning order applied each column shows band
- * headers where the band changes, and "Meaning order unavailable" when the server could not.
+ * Above them the Rhyme | Prefix switch ([match]), the order toggle ([order]) and the ranked Sets
+ * list ([setsOpen]); with meaning order applied each column shows band headers where the band
+ * changes, and "Meaning order unavailable" when the server could not. Spelling-prefix rows
+ * highlight their shared leading letters.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SlotColumnsView(
     session: PatternSession,
@@ -70,12 +78,20 @@ fun SlotColumnsView(
     onAddToBank: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
     order: RhymeOrder = RhymeOrder.RHYME,
+    match: MatchChoice = MatchChoice.DEFAULT,
+    setsOpen: Boolean = true,
 ) {
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            MatchToggle(match, vm::setMatch)
             RhymeOrderToggle(order, vm::setOrder)
         }
         OrderNote(session.ordering.presentation, Modifier.padding(horizontal = 6.dp))
+        SetsListView(session, setsOpen, vm, onAddToBank)
         SlotColumnsRow(session, chips, vm, onAddToBank, Modifier.weight(1f))
     }
 }
@@ -169,7 +185,7 @@ private fun PatternCandidateRow(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(candidate.text, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(prefixAnnotated(candidate.text, candidate.prefixLetters), fontWeight = FontWeight.Bold, fontSize = 13.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(String.format(Locale.US, "%.2f", candidate.score), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Palette.CellText)
             SimilarityLabel(candidate.similarity)

@@ -53,6 +53,7 @@ import dev.nymph.lyrics.app.editor.RowSpan
 import dev.nymph.lyrics.app.editor.SaveStatus
 import dev.nymph.lyrics.app.editor.reorderTargetIndex
 import dev.nymph.lyrics.app.editor.selectionIsAllRests
+import dev.nymph.lyrics.logic.rhyme.map.CellMark
 
 /**
  * The full-screen grid editor. Back clears the selection, then closes the active row's field,
@@ -74,6 +75,8 @@ internal fun GridEditorScreen(
     /** "Make score"'s draft from a recording (the score tools' sheet); null offers only the local draft. */
     draftSheet: ScoreDraftSheetSlot? = null,
     onDraftProblemShown: () -> Unit = {},
+    /** The rhyme map overlay; null leaves the rows plain. */
+    mapOverlay: EditorMapOverlay? = null,
 ) {
     val scope = rememberCoroutineScope()
     val problem = state.draftProblem
@@ -99,6 +102,7 @@ internal fun GridEditorScreen(
         when {
             state.staffShown && state.score.selected != null -> scoreActions?.selectSyllable(null)
             state.selection != null -> actions.clearSelection()
+            mapOverlay?.open == true -> mapOverlay.onClose()
             state.rows.activeRow >= 0 -> actions.deactivateRow()
             else -> actions.save()
         }
@@ -138,7 +142,8 @@ internal fun GridEditorScreen(
                 )
                 bottomPanel()
             } else {
-                EditorRows(state, actions, Modifier.weight(1f))
+                if (mapOverlay?.open == true) mapOverlay.strip()
+                EditorRows(state, actions, Modifier.weight(1f), mapOverlay?.takeIf { it.open }?.marksFor)
                 bottomPanel()
                 HintBar(state)
             }
@@ -146,10 +151,25 @@ internal fun GridEditorScreen(
     }
 }
 
+/** The rhyme map overlay as the editor screen shows it. */
+internal class EditorMapOverlay(
+    /** True while the overlay is on: its strip shows above the rows and back closes it. */
+    val open: Boolean,
+    /** The coloured cells of editor row `row`. */
+    val marksFor: (row: Int) -> Map<Int, CellMark>,
+    val strip: @Composable () -> Unit,
+    val onClose: () -> Unit,
+)
+
 private enum class DropSide { ABOVE, BELOW }
 
 @Composable
-private fun EditorRows(state: EditorUiState, actions: GridEditorActions, modifier: Modifier = Modifier) {
+private fun EditorRows(
+    state: EditorUiState,
+    actions: GridEditorActions,
+    modifier: Modifier = Modifier,
+    mapMarks: ((row: Int) -> Map<Int, CellMark>)? = null,
+) {
     val rows = state.rows
     val haptics = LocalHapticFeedback.current
     val spans = remember { mutableStateMapOf<Int, RowSpan>() }
@@ -177,6 +197,7 @@ private fun EditorRows(state: EditorUiState, actions: GridEditorActions, modifie
                 canRemoveRests = sel != null && selectionIsAllRests(state),
                 canMoveUp = row > 0,
                 canMoveDown = row < lineCount - 1,
+                mapMarks = mapMarks?.invoke(row).orEmpty(),
             )
             val dragged = dragFrom == row
             val side = when {

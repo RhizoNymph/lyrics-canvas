@@ -13,6 +13,12 @@ sealed interface SlotEdit {
     /** Start a slot holding only this word, placed in order; the word leaves any slot it was in. */
     data class NewSlot(val lineIndex: Int, val word: Int) : SlotEdit
 
+    /**
+     * Start a slot from whole spans, one per line ([members]: line index -> span), placed in order;
+     * words in them leave the slots they were in (the rhyme map's "Use as slot").
+     */
+    data class NewSlotFrom(val members: Map<Int, WordSpan>) : SlotEdit
+
     /** Take the member containing this word out of its slot (the slot goes when it was the last member). */
     data class RemoveWord(val lineIndex: Int, val word: Int) : SlotEdit
 
@@ -63,6 +69,7 @@ fun applySlotEdit(board: SlotBoard, edit: SlotEdit): SlotEditResult = when (edit
     is SlotEdit.RemoveWord -> removeWord(board, edit)
     is SlotEdit.AddWord -> addWord(board, edit)
     is SlotEdit.NewSlot -> newSlot(board, edit)
+    is SlotEdit.NewSlotFrom -> newSlotFrom(board, edit)
 }
 
 private fun wordExists(board: SlotBoard, lineIndex: Int, word: Int): Boolean {
@@ -110,6 +117,38 @@ private fun newSlot(board: SlotBoard, edit: SlotEdit.NewSlot): SlotEditResult {
     val (id, next) = freshUserId(board)
     val slot = BoardSlot(id, mapOf(edit.lineIndex to WordSpan.word(edit.word)), on = true)
     val index = insertionIndex(board, remaining, edit.lineIndex, edit.word)
+    val slots = remaining.take(index) + slot + remaining.drop(index)
+    return when (val result = checked(board, slots, id)) {
+        is SlotEditResult.Applied -> SlotEditResult.Applied(result.board.copy(nextUser = next))
+        else -> result
+    }
+}
+
+private fun overlaps(a: WordSpan, b: WordSpan): Boolean = a.start < b.end && b.start < a.end
+
+private fun newSlotFrom(board: SlotBoard, edit: SlotEdit.NewSlotFrom): SlotEditResult {
+    if (edit.members.isEmpty()) return SlotEditResult.Unchanged
+    for ((line, span) in edit.members) {
+        val count = board.line(line)?.wordCount ?: return SlotEditResult.Refused(SlotEditRefusal.NoSuchWord(line, span.start))
+        if (span.end > count) return SlotEditResult.Refused(SlotEditRefusal.NoSuchWord(line, span.start))
+    }
+    if (board.slots.any { it.members == edit.members }) return SlotEditResult.Unchanged
+    // Members overlapping the new spans leave their slots; a slot left without members goes.
+    val remaining = board.slots.mapNotNull { slot ->
+        val kept = slot.members.filter { (line, span) -> edit.members[line]?.let { overlaps(it, span) } != true }
+        if (kept.isEmpty()) null else slot.copy(members = kept)
+    }
+    if (remaining.size >= PatternLimits.MAX_SLOTS) return SlotEditResult.Refused(SlotEditRefusal.TooManySlots)
+    val (id, next) = freshUserId(board)
+    val slot = BoardSlot(id, edit.members, on = true)
+    // After every slot with a member before ours on a shared line, before every one after it.
+    val lo = edit.members.maxOf { (line, span) -> remaining.indexOfLast { s -> s.members[line]?.before(span) == true } } + 1
+    val hi = edit.members.minOf { (line, span) -> remaining.indexOfFirst { s -> s.members[line]?.let { span.before(it) } == true }.let { if (it < 0) remaining.size else it } }
+    var index = lo
+    if (lo <= hi) {
+        val position = edit.members.entries.map { (line, span) -> relativePosition(board, line, span.start) }.average()
+        while (index < hi && meanPosition(board, remaining[index]) <= position) index++
+    }
     val slots = remaining.take(index) + slot + remaining.drop(index)
     return when (val result = checked(board, slots, id)) {
         is SlotEditResult.Applied -> SlotEditResult.Applied(result.board.copy(nextUser = next))

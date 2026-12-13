@@ -1,7 +1,10 @@
 package dev.nymph.lyrics.app.rhyme.pattern
 
+import dev.nymph.lyrics.app.rhyme.match.InMemoryRhymeMatchStore
+import dev.nymph.lyrics.app.rhyme.match.RhymeMatchStore
 import dev.nymph.lyrics.app.rhyme.order.InMemoryRhymeOrderStore
 import dev.nymph.lyrics.app.rhyme.order.RhymeOrderStore
+import dev.nymph.lyrics.logic.rhyme.MatchChoice
 import dev.nymph.lyrics.logic.rhyme.ResultOrdering
 import dev.nymph.lyrics.model.RhymeOrder
 import androidx.lifecycle.ViewModel
@@ -26,6 +29,7 @@ import dev.nymph.lyrics.logic.rhyme.pattern.PatternPlan
 import dev.nymph.lyrics.logic.rhyme.pattern.PatternRange
 import dev.nymph.lyrics.logic.rhyme.pattern.PatternTarget
 import dev.nymph.lyrics.logic.rhyme.pattern.RangeCheck
+import dev.nymph.lyrics.logic.rhyme.pattern.RangeProblem
 import dev.nymph.lyrics.logic.rhyme.pattern.SlotBoard
 import dev.nymph.lyrics.logic.rhyme.pattern.SlotEdit
 import dev.nymph.lyrics.logic.rhyme.pattern.SlotEditResult
@@ -37,19 +41,23 @@ import dev.nymph.lyrics.logic.rhyme.pattern.applySlotEdit
 import dev.nymph.lyrics.logic.rhyme.pattern.defaultPatternLineCount
 import dev.nymph.lyrics.logic.rhyme.pattern.detectRequest
 import dev.nymph.lyrics.logic.rhyme.pattern.firstPage
+import dev.nymph.lyrics.logic.rhyme.pattern.firstPageSets
 import dev.nymph.lyrics.logic.rhyme.pattern.lastLinesRange
 import dev.nymph.lyrics.logic.rhyme.pattern.lineMatchRequest
 import dev.nymph.lyrics.logic.rhyme.pattern.makeSnippetRequest
 import dev.nymph.lyrics.logic.rhyme.pattern.pickLine
+import dev.nymph.lyrics.logic.rhyme.pattern.patternRange
 import dev.nymph.lyrics.logic.rhyme.pattern.planPatternSuggest
 import dev.nymph.lyrics.logic.rhyme.pattern.toPatternError
 import dev.nymph.lyrics.logic.rhyme.pattern.toggleLinePick
+import dev.nymph.lyrics.logic.rhyme.pattern.trayFromSet
 import dev.nymph.lyrics.logic.rhyme.toAnchorRect
 import dev.nymph.lyrics.logic.tags.Completion
 import dev.nymph.lyrics.logic.tags.ExpressionField
 import dev.nymph.lyrics.logic.tags.Suggestion
 import dev.nymph.lyrics.model.PatternCandidate
 import dev.nymph.lyrics.model.PatternLimits
+import dev.nymph.lyrics.model.PatternSet
 import dev.nymph.lyrics.model.Snippet
 import dev.nymph.lyrics.model.SnippetCreateRequest
 import dev.nymph.lyrics.model.SnippetId
@@ -85,7 +93,9 @@ private fun PatternPlan.key(): Any = when (this) {
  * [debounceMs] after any edit or control change, the newest query winning (`mapLatest`). Paging,
  * the tuple tray, "Make snippet" and line-match materialize run on top. Never throws: failures
  * become [PatternSession.failure]. The columns' order follows the device's choice in [orders]
- * (shared with the rhyme sheet and the word bank); a change re-queries from the first page.
+ * (shared with the rhyme sheet and the word bank); a change re-queries from the first page. The
+ * Rhyme | Prefix switch works the same way through [matches]. Ranked sets come with every first
+ * page and are replaced with the columns.
  */
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class PatternViewModel(
@@ -94,6 +104,7 @@ class PatternViewModel(
     private val snippets: SnippetRepository,
     private val debounceMs: Long = RHYME_QUERY_DEBOUNCE_MS,
     private val orders: RhymeOrderStore = InMemoryRhymeOrderStore(),
+    private val matches: RhymeMatchStore = InMemoryRhymeMatchStore(),
 ) : ViewModel() {
     private val ui = MutableStateFlow(PatternUiState())
     val state: StateFlow<PatternUiState> = ui.asStateFlow()
@@ -104,6 +115,15 @@ class PatternViewModel(
     init {
         viewModelScope.launch { runSuggests() }
         viewModelScope.launch { orders.order.collect(::applyOrder) }
+        viewModelScope.launch { matches.choice.collect(::applyMatch) }
+    }
+
+    private fun applyMatch(choice: MatchChoice) = ui.update { if (it.params.match == choice) it else it.copy(params = it.params.copy(match = choice)) }
+
+    /** The columns' Rhyme | Prefix switch: re-query every column from its first page and remember it on this device. */
+    fun setMatch(choice: MatchChoice) {
+        applyMatch(choice)
+        viewModelScope.launch { matches.save(choice) }
     }
 
     private fun applyOrder(order: RhymeOrder) = ui.update { if (it.params.order == order) it else it.copy(params = it.params.copy(order = order)) }
@@ -141,6 +161,22 @@ class PatternViewModel(
         when (val check = lastLinesRange(snippet, lastLinesFor(snippet))) {
             is RangeCheck.Ok -> enter(snippet, check.range, seed)
             is RangeCheck.Invalid -> ui.update { it.copy(linePickProblem = check.problem) }
+        }
+    }
+
+    /**
+     * The editor's rhyme map: pattern mode on lines `[start, end)` of [snippetId] (null when it is
+     * on, the problem otherwise). A session already on that range is kept, edits and all.
+     */
+    fun enterRange(snippetId: SnippetId, start: Int, end: Int, seed: PatternSeed): RangeProblem? {
+        val view = port.currentRhymeView() ?: return RangeProblem.OUTSIDE_SNIPPET
+        val snippet = view.snippets[snippetId] ?: return RangeProblem.OUTSIDE_SNIPPET
+        return when (val check = patternRange(snippet, start, end - 1)) {
+            is RangeCheck.Invalid -> check.problem
+            is RangeCheck.Ok -> {
+                if (ui.value.session?.target != PatternTarget(view.canvasId, snippetId, check.range)) enter(snippet, check.range, seed)
+                null
+            }
         }
     }
 
@@ -207,6 +243,7 @@ class PatternViewModel(
                     slotInfo = emptyMap(),
                     columns = emptyList(),
                     lineMatches = LineMatchList(),
+                    sets = emptyList(),
                     tray = TupleTray(),
                     picker = null,
                     notice = null,
@@ -248,7 +285,7 @@ class PatternViewModel(
     private suspend fun runPlan(plan: PatternPlan) {
         when (plan) {
             is PatternPlan.Skip, is PatternPlan.Blocked -> updateSession {
-                it.copy(columns = emptyList(), lineMatches = LineMatchList(), loading = false, ordering = ResultOrdering())
+                it.copy(columns = emptyList(), lineMatches = LineMatchList(), sets = emptyList(), loading = false, ordering = ResultOrdering())
             }
             is PatternPlan.Query -> {
                 pageJobs.forEach { it.cancel() }
@@ -264,6 +301,7 @@ class PatternViewModel(
                             s.copy(
                                 columns = columns,
                                 lineMatches = lines,
+                                sets = firstPageSets(result.value, s.dismissed),
                                 slotInfo = s.slotInfo + result.value.slots.associate { SlotId(it.slot.id) to it.slot },
                                 loading = false,
                                 ordering = ResultOrdering(asked = request.order ?: RhymeOrder.RHYME, applied = result.value.orderApplied),
@@ -378,6 +416,12 @@ class PatternViewModel(
     fun togglePick(slot: SlotId, candidate: PatternCandidate) = updateSession { it.copy(tray = it.tray.toggle(slot, candidate.id, candidate.text)) }
 
     fun clearTray() = updateSession { it.copy(tray = TupleTray()) }
+
+    /** A Sets row tapped: the tray holds exactly that set's picks. */
+    fun useSet(set: PatternSet) = updateSession { it.copy(tray = trayFromSet(set, it.order)) }
+
+    /** Expand / collapse the Sets list. */
+    fun toggleSets() = ui.update { it.copy(setsOpen = !it.setsOpen) }
 
     /** Row ×: hidden for this session in every list and sent as `exclude_ids` from now on. */
     fun dismiss(id: String) = updateSession { s ->

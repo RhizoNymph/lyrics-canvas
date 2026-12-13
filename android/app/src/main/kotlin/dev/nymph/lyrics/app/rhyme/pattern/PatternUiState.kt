@@ -15,11 +15,14 @@ import dev.nymph.lyrics.logic.rhyme.pattern.SlotId
 import dev.nymph.lyrics.logic.rhyme.pattern.TupleTray
 import dev.nymph.lyrics.logic.rhyme.pattern.WordAction
 import dev.nymph.lyrics.logic.rhyme.pattern.planPatternSuggest
+import dev.nymph.lyrics.logic.rhyme.pattern.setInTray
+import dev.nymph.lyrics.logic.rhyme.pattern.visibleSets
 import dev.nymph.lyrics.logic.rhyme.pattern.wordActions
 import dev.nymph.lyrics.logic.tags.ExpressionField
 import dev.nymph.lyrics.logic.tags.RhymeTagFilter
 import dev.nymph.lyrics.logic.tags.rhymeTagFilter
 import dev.nymph.lyrics.model.PatternLine
+import dev.nymph.lyrics.model.PatternSet
 import dev.nymph.lyrics.model.PatternSlot
 
 /** Where detection stands; a board exists only once the lines are known. */
@@ -51,6 +54,8 @@ data class PatternSession(
     val slotInfo: Map<SlotId, PatternSlot> = emptyMap(),
     val columns: List<SlotColumn> = emptyList(),
     val lineMatches: LineMatchList = LineMatchList(),
+    /** Ranked sets from the latest first page (replaced with the columns). */
+    val sets: List<PatternSet> = emptyList(),
     val loading: Boolean = false,
     /** Slots whose next page is loading. */
     val pagingSlots: Set<SlotId> = emptySet(),
@@ -83,6 +88,12 @@ data class PatternSession(
 
     /** The columns to show: one per on slot, in slot order (a slot not yet answered has none). */
     val shownColumns: List<SlotColumn> get() = order.mapNotNull { id -> columns.firstOrNull { it.id == id } }
+
+    /** The Sets list: ranked sets without dismissed picks. */
+    val shownSets: List<PatternSet> get() = visibleSets(sets, dismissed)
+
+    /** The tray holds exactly [set]. */
+    fun isSetInTray(set: PatternSet): Boolean = setInTray(tray, set, order)
 }
 
 /** Pattern mode state: the session (null = single mode), line picking and its controls. */
@@ -96,6 +107,8 @@ data class PatternUiState(
     val linePickProblem: RangeProblem? = null,
     /** "Pattern (last N lines)" stepper value; null = the snippet's default. */
     val lastLines: Int? = null,
+    /** The Sets list is expanded (open by default; kept across sessions). */
+    val setsOpen: Boolean = true,
 ) {
     val active: Boolean get() = session != null
 

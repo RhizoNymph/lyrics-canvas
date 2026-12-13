@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.nymph.lyrics.app.rhyme.match.prefixAnnotated
 import dev.nymph.lyrics.app.rhyme.order.SimilarityLabel
 import dev.nymph.lyrics.app.rhyme.rhythm.RhythmFitLabel
 import dev.nymph.lyrics.app.ui.theme.Palette
@@ -74,7 +75,7 @@ fun CandidateRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                candidate.text,
+                prefixAnnotated(candidate.text, candidate.prefixLetters),
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
                 textDecoration = TextDecoration.Underline,

@@ -30,12 +30,17 @@ import dev.nymph.lyrics.app.canvaslist.CanvasUpdates
 import dev.nymph.lyrics.data.repository.NlpRepository
 import dev.nymph.lyrics.data.repository.HttpRhymePatternRepository
 import dev.nymph.lyrics.data.repository.RhymePatternRepository
+import dev.nymph.lyrics.data.repository.HttpRhymeMapRepository
+import dev.nymph.lyrics.data.repository.RhymeMapRepository
 import dev.nymph.lyrics.sync.repo.GatedRhymePatternRepository
+import dev.nymph.lyrics.sync.repo.GatedRhymeMapRepository
 import dev.nymph.lyrics.data.repository.SnippetRepository
 import dev.nymph.lyrics.data.repository.HttpTagPresetRepository
 import dev.nymph.lyrics.data.repository.TagPresetRepository
 import dev.nymph.lyrics.data.repository.TagRepository
 import dev.nymph.lyrics.app.tags.DataStoreTagFilterStore
+import dev.nymph.lyrics.app.rhyme.match.DataStoreRhymeMatchStore
+import dev.nymph.lyrics.app.rhyme.match.RhymeMatchStore
 import dev.nymph.lyrics.app.rhyme.order.DataStoreRhymeOrderStore
 import dev.nymph.lyrics.app.rhyme.order.RhymeOrderStore
 import dev.nymph.lyrics.app.rhyme.rhythm.DataStoreRhythmFitStore
@@ -129,6 +134,9 @@ class AppContainer(
 
     /** Rhyme patterns across lines; server-only like rhyme-suggest. */
     val rhymePatterns: RhymePatternRepository = GatedRhymePatternRepository(HttpRhymePatternRepository(api), sync.gate)
+
+    /** The editor's rhyme map; server-only like rhyme patterns. */
+    val rhymeMap: RhymeMapRepository = GatedRhymeMapRepository(HttpRhymeMapRepository(api), sync.gate)
     val tags: TagRepository = LocalTagRepository(sync.local, sync.edits)
 
     /** Read from the copy; saved online only. */
@@ -158,6 +166,9 @@ class AppContainer(
 
     /** The rhyme sheet's "Fit rhythm" switch, per device (DataStore `rhyme_order`, key `rhyme_rhythm_fit`). */
     val rhythmFit: RhythmFitStore = DataStoreRhythmFitStore(appContext.rhymeOrderDataStore)
+
+    /** Rhyme | Prefix (Sound | Spelling) for the rhyme sheet, pattern columns and word bank, per device (DataStore `rhyme_order`, key `rhyme_match`). */
+    val rhymeMatches: RhymeMatchStore = DataStoreRhymeMatchStore(appContext.rhymeOrderDataStore)
 
     /** Score drafts and exports: server-only, and only once the snippet's changes have synced. */
     val scoreTools: ScoreToolsRepository = GatedScoreToolsRepository(HttpScoreToolsRepository(api), sync.gate, sync.local)

@@ -1,7 +1,10 @@
 package dev.nymph.lyrics.logic.rhyme.pattern
 
 import dev.nymph.lyrics.model.RhymeOrder
+import dev.nymph.lyrics.logic.rhyme.MatchChoice
 import dev.nymph.lyrics.logic.rhyme.RhymeSources
+import dev.nymph.lyrics.logic.rhyme.isPrefix
+import dev.nymph.lyrics.logic.rhyme.requestFields
 import dev.nymph.lyrics.logic.tags.ExpressionField
 import dev.nymph.lyrics.logic.tags.RhymeTagFilter
 import dev.nymph.lyrics.logic.tags.TagExprError
@@ -24,6 +27,8 @@ data class PatternParams(
     val detectMinScore: Double = PatternLimits.DETECT_MIN_SCORE,
     /** The slot columns' order (the device's choice); sent as `order` when meaning. */
     val order: RhymeOrder = RhymeOrder.RHYME,
+    /** Rhyme or prefix columns (the device's choice, shared with the single-anchor view). */
+    val match: MatchChoice = MatchChoice.DEFAULT,
 )
 
 /** Which page a suggest request asks for. */
@@ -65,7 +70,9 @@ fun detectRequest(target: PatternTarget, params: PatternParams): PatternDetectRe
 
 /**
  * The suggest request for [board]'s on slots (in slot order, ids kept, k left to the server).
- * Line matches are note lines, so they are asked for only while the notes source is on.
+ * Line matches are note lines, so they are asked for only while the notes source is on, and never
+ * in prefix mode (the server has none there). Ranked sets come with the first page (the server
+ * default); later pages turn them off, as they would only repeat the first page's.
  */
 fun planPatternSuggest(
     target: PatternTarget,
@@ -85,6 +92,7 @@ fun planPatternSuggest(
         RhymeTagFilter.None -> null
     }
     val notes = params.sources.notes
+    val matchFields = params.match.requestFields()
     val request = PatternSuggestRequest(
         canvasId = target.canvasId,
         snippetId = target.snippetId,
@@ -98,10 +106,13 @@ fun planPatternSuggest(
         excludeIds = dismissed.sorted(),
         limit = if (page is PatternPage.LineMatches) 1 else PatternLimits.PAGE_SIZE,
         offsets = if (page is PatternPage.Slot) mapOf(page.slot.value to page.offset) else emptyMap(),
-        lineMatches = notes && page !is PatternPage.Slot,
+        lineMatches = notes && !params.match.isPrefix && page !is PatternPage.Slot,
         lineMatchLimit = PatternLimits.PAGE_SIZE,
         lineMatchOffset = if (page is PatternPage.LineMatches) page.offset else 0,
         order = params.order.requestValue,
+        match = matchFields.match,
+        prefixMode = matchFields.prefixMode,
+        sets = if (page == PatternPage.First) null else false,
     )
     return PatternPlan.Query(request)
 }
