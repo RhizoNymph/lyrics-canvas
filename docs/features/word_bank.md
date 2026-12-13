@@ -116,7 +116,7 @@ unknown `op` and a rhymes request without exactly one of `word_id` / `text` are 
 | PUT | `/api/word-bank/{id}` | `{text, base_version?}` | 200 `BankWordResponse`; 404 / 409 (`word_exists`, `version_conflict`) / 422 |
 | POST | `/api/word-bank/delete` | `{ids: str[] (1..500), base_versions?: {id: version}}` | 204; ids not the user's are ignored; 409 `version_conflict` (`current` = list) |
 | POST | `/api/word-bank/tags` | `{word_ids: str[] (1..500), tag_id, op: "link"\|"unlink", base_versions?: {id: version}}` | 200 `{words: BankWordResponse[]}` (request order, duplicates once); 409 `version_conflict` (`current` = list) |
-| POST | `/api/word-bank/rhymes` | `{word_id? \| text?, tag_filter?, min_score = 0.5 (0..1), k = 2 (1..4), limit = 100 (1..200), order = "rhyme" \| "meaning"}` | 200 `{anchor, matches, order_applied}` |
+| POST | `/api/word-bank/rhymes` | `{word_id? \| text?, tag_filter?, min_score = 0.5 (0..1), k = 2 (1..4), limit = 100 (1..200), order = "rhyme" \| "meaning", match = "rhyme" \| "prefix", prefix_mode = "sound" \| "spelling", min_prefix_letters = 3 (2..8)}` | 200 `{anchor, matches, order_applied, match?, prefix_mode?}` |
 | POST | `/api/word-bank/families` | `{tag_filter?, min_score = 0.8 (0..1), k = 2 (1..4)}` | 200 `{families, unmatched}` |
 | GET | `/api/word-bank/related` | `?q=<text>&limit=30 (1..100)` | 200 `{query, results}` |
 
@@ -252,6 +252,24 @@ passes a real `SnippetType`, so its behaviour is unchanged.
 Cost: 1000 random common words, `k = 2`, take about 2 s in the worker thread (about 117k
 `align_syllable` calls for 500k pairs); typical banks of a few hundred words take well under a second.
 
+### Prefix mode ("Shares a prefix with")
+
+`match="prefix"` on `/rhymes` (`rank_prefix` in `word_bank/rhymes.py`) lists bank words sharing a
+*front* with the anchor instead of a rhyme ([rhyme_map.md](./rhyme_map.md#prefix-indexes-and-prefix-suggestions)):
+
+- **sound**: `front_score(anchor.effective, word.effective, k)` with the request's `k`; `min_score`
+  applies and the score must be above 0 (the first syllables need the same onset and close vowels).
+  Words without a pronunciation never match.
+- **spelling**: `spelling_match(anchor, word, min_prefix_letters)` (at least that many shared leading
+  letters, letter strings differ), score `spelling_score`, `match_depth = 0`, `prefix_letters` = the
+  shared letters. `min_score` is not used, and no pronunciation is needed (an unpronounceable anchor
+  still matches by letters; its `anchor` echo has an empty `rhyme_key`).
+- Same exclusions (the anchor word, or a word equal to the typed text ignoring case), sort (shared
+  letters, score, match depth, lower(text), id: for "confidently", confident, confidence, Conference,
+  con), `order` and `limit` as rhyme mode; meaning order bands by `spelling_score`. Every bank word is
+  scored directly (no index). The response echoes `match` / `prefix_mode`, left off the wire at their
+  defaults. Families are unchanged.
+
 ## Families algorithm
 
 **File:** `backend/app/services/word_bank/families.py` (pure, deterministic).
@@ -319,7 +337,7 @@ Cost: 1000 random common words, `k = 2`, take about 2 s in the worker thread (ab
 | `backend/app/services/tag_errors.py` | Shared error-code enum | `TagErrorCode` (+ six word bank codes) |
 | `backend/app/services/word_bank/service.py` | Owner-scoped DB operations | `list_words`, `filtered_words`, `word_matches`, `get_word`, `add_words` → `AddResult`, `rename_word`, `delete_words`, `set_tag`, `TagOp`, `ids_by_lower_text` |
 | `backend/app/services/word_bank/phonetic.py` | Units and memoized scorer (pure) | `PhoneticWord`, `phonetic_words`, `PairScorer` (`directed`, `similarity`, `computed`), `PairScore` |
-| `backend/app/services/word_bank/rhymes.py` | Rank against one anchor (pure) | `rank_rhymes`, `RhymeMatch` |
+| `backend/app/services/word_bank/rhymes.py` | Rank against one anchor (pure), rhyme or prefix | `rank_rhymes`, `rank_prefix`, `RhymeMatch` (`prefix_letters`) |
 | `backend/app/services/word_bank/families.py` | Clustering (pure) | `rhyme_families`, `Family`, `FamiliesResult`, `Similarity`, `MAX_FAMILY_WORDS` |
 | `backend/app/services/word_bank/related.py` | Related-word index and process holder; its rows also serve dictionary words to meaning order | `RelatedWords` (`start`, `wait`, `search`, `ready`, `vocabulary_vectors`), `VocabularyIndex` (`search`, `vectors`), `RelatedHit`, `build_vocabulary_index`, `BuiltIndex`, `Encoder`, `resolve_cache_dir`, `default_vocabulary`, `default_encoder`, `default_builder` |
 | `backend/app/services/word_bank/related_cache.py` | Matrix disk cache | `cache_path`, `vocabulary_digest`, `load_matrix`, `save_matrix` |

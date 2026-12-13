@@ -10,7 +10,8 @@ from app.services.nlp.syllabifier import syllabify_text
 from app.services.phonetics.dialect import DialectMap
 from app.services.phonetics.index import RhymeIndex
 from app.services.phonetics.score import ScoreWeights
-from app.services.phonetics.sources.base import Candidate, SourceName, suggest_from_index
+from app.services.phonetics.prefix import PrefixIndexes, PrefixQuery
+from app.services.phonetics.sources.base import Candidate, SourceName, suggest_from_index, suggest_prefix_from_indexes
 from app.services.phonetics.types import Provenance, Unit
 from app.services.phonetics.units import dict_unit_id, unit_from_text
 from app.services.phonetics_service import compute_snippet_phonetics
@@ -35,6 +36,10 @@ class FakeDictionary:
 
     def suggest(self, anchors: Sequence[Unit], k: int, min_score: float, limit: int, exclude: frozenset[str]) -> list[Candidate]:
         return suggest_from_index(self.index, self.name, anchors, k, min_score, limit, exclude, self.weights)
+
+    def suggest_prefix(self, anchors: Sequence[Unit], query: PrefixQuery, limit: int, exclude: frozenset[str]) -> list[Candidate]:
+        prefix = PrefixIndexes.build(self.index.units(), self.index.dialect)
+        return suggest_prefix_from_indexes(prefix, self.name, anchors, query, limit, exclude)
 
 
 # who owns each fake canvas; a record made "on" a canvas is owned by that canvas's owner

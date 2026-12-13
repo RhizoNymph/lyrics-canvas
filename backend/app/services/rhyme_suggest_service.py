@@ -48,6 +48,7 @@ from app.services.phonetics.types import Unit
 from app.services.phonetics.units import unit_from_text
 from app.services.phonetics_service import compute_snippet_phonetics, note_unit
 from app.services.rest_marks import display_text, word_tokens
+from app.services.match_options import applied_prefix_mode, prefix_query
 from app.services.rhyme_order import Ordered, band_of
 from app.services.rhythm_fit import (
     RhythmUnavailable,
@@ -210,10 +211,12 @@ def _source_rank(source: str) -> int:
 
 
 def rank(candidates: Sequence[Candidate], context_tags: frozenset[str]) -> list[Candidate]:
-    """Best anchor score, match depth, notes before dictionary, shared context tags, id."""
+    """Shared prefix letters (spelling prefix only; 0 otherwise), best anchor score, match depth,
+    notes before dictionary, shared context tags, id."""
     return sorted(
         candidates,
         key=lambda c: (
+            -(c.prefix_letters or 0),
             -c.score.score,
             -c.score.match_depth,
             _source_rank(c.source),
@@ -317,6 +320,7 @@ def _candidate_fields(
         source=c.source,
         band=band_of(c.score.score),
         similarity=similarity,
+        prefix_letters=c.prefix_letters,
     )
 
 
@@ -417,6 +421,25 @@ def note_units(
     return units, by_id
 
 
+def note_word_units(
+    records: Sequence[SnippetRecord], dialect: DialectMap, skip_lines: frozenset[tuple[str, int]]
+) -> tuple[list[Unit], dict[str, SnippetRecord]]:
+    """Prefix mode: every pronounceable word of every line as a one-word range unit
+    (``note:<snippet>:<line>:<i>-<i+1>``); a front is a word's start, not a line suffix's."""
+    units: list[Unit] = []
+    by_id: dict[str, SnippetRecord] = {}
+    for record in records:
+        by_id[record.id] = record
+        for line in snippet_phonetics(record).lines:
+            if (record.id, line.line_index) in skip_lines:
+                continue
+            for word_offset in range(len(line.words)):
+                unit = note_unit(record.id, line, word_offset, dialect, record.tag_ids, word_end=word_offset + 1)
+                if unit is not None:
+                    units.append(unit)
+    return units, by_id
+
+
 async def meaning_target(
     anchors: Sequence[Anchor], resolved: Sequence[ResolvedAnchor], store: SnippetEmbeddingStore
 ) -> list[TargetPart]:
@@ -502,9 +525,12 @@ async def suggest(
     dialect = resolve_dialect(req)
     weights = resolve_weights(req)
 
+    query = prefix_query(req, min_score=req.min_score, k=req.k)
+
     resolved = [await resolve_anchor(a, user_id, repo, dialect) for a in req.anchors]
     anchors = [r.unit for r in resolved]
-    rhythm = rhythm_plan(req.rhythm_fit, resolved[0])
+    # rhythm fit is a rhyme-mode feature: prefix mode never applies it
+    rhythm = rhythm_plan(req.rhythm_fit and query is None, resolved[0])
     tags = await context_tags(req.context, user_id, repo)
     anchor_texts = {a.text.lower() for a in anchors}
     anchor_lines = frozenset((r.record.id, r.unit.line_index) for r in resolved if r.record is not None and r.unit.line_index is not None)
@@ -514,7 +540,7 @@ async def suggest(
     sources: list[CandidateSource] = []
     if "notes" in req.sources:
         records = [r for r in await repo.user_snippets(user_id) if matches_filter(r, tag_filter)]
-        units, by_id = note_units(records, dialect, anchor_lines)
+        units, by_id = (note_units if query is None else note_word_units)(records, dialect, anchor_lines)
         records_by_id.update(by_id)
         sources.append(NotesSource(units, dialect, weights))
     if "dictionary" in req.sources:
@@ -523,7 +549,10 @@ async def suggest(
     def run_sources() -> list[Candidate]:
         found: list[Candidate] = []
         for source in sources:
-            found.extend(source.suggest(anchors, req.k, req.min_score, SOURCE_LIMIT, exclude))
+            if query is None:
+                found.extend(source.suggest(anchors, req.k, req.min_score, SOURCE_LIMIT, exclude))
+            else:
+                found.extend(source.suggest_prefix(anchors, query, SOURCE_LIMIT, exclude))
         return found
 
     candidates = await asyncio.to_thread(run_sources)
@@ -563,10 +592,13 @@ async def suggest(
         order_applied=ordered.applied,
         rhythm_applied=isinstance(rhythm, SlotRhythm),
         rhythm_unavailable_reason=rhythm.reason if isinstance(rhythm, RhythmUnavailable) else None,
+        match=req.match,
+        prefix_mode=applied_prefix_mode(req),
     )
     logger.info(
-        "rhyme_suggest.done anchors=%d sources=%s k=%d tag_filter=%s order=%s order_applied=%s rhythm=%s total=%d returned=%d elapsed_ms=%.1f",
-        len(anchors), ",".join(req.sources), req.k, tag_filter is not None, req.order, ordered.applied,
-        _rhythm_label(rhythm), response.total, len(response.candidates), response.elapsed_ms,
+        "rhyme_suggest.done anchors=%d sources=%s k=%d match=%s prefix_mode=%s tag_filter=%s order=%s order_applied=%s "
+        "rhythm=%s total=%d returned=%d elapsed_ms=%.1f",
+        len(anchors), ",".join(req.sources), req.k, req.match, applied_prefix_mode(req), tag_filter is not None,
+        req.order, ordered.applied, _rhythm_label(rhythm), response.total, len(response.candidates), response.elapsed_ms,
     )
     return response

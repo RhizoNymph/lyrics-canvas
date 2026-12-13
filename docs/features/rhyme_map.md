@@ -2,7 +2,9 @@
 
 Status: **in progress**. The spec branch (`feat/rhyme-map-spec`) has the contract, the front scorer,
 the shared prefix vectors, the schemas and the TS / Kotlin wire types. Endpoints and UI come from seven
-phase-2 branches (see [Branches](#branches)).
+phase-2 branches (see [Branches](#branches)). `feat/prefix-match-backend` adds the prefix indexes and
+prefix mode on rhyme-suggest, pattern suggest columns and word bank rhymes
+([Prefix indexes and prefix suggestions](#prefix-indexes-and-prefix-suggestions)).
 
 The user's request: "inside a snippet page, highlight a number of lines and be able to see the syllables
 across them that rhyme as well as new sets of words that rhyme with them to give ideas for the next
@@ -161,23 +163,182 @@ drifts from the reference. Hand-checked anchors:
 
 ## Prefix indexes and prefix suggestions
 
-Prefix backend branch (internal).
+Built on `feat/prefix-match-backend`. Prefix mode never touches the rhyme engine: `match="rhyme"`
+requests take exactly the code paths they took before (the only shared change is a `prefix_letters`
+tiebreak that is 0 for every rhyme candidate).
 
-- `FrontIndex` (`phonetics/front_index.py`): buckets on the first syllable `(onset, nucleus)`, fuzzy on
-  the nucleus via `vowel_neighbours` (the onset must be exact per the gate). `query(pron, k, min_score,
-  limit, exclude)` scores bucket members with `front_score`. Built beside `RhymeIndex` in the dictionary
-  registry (same cache key: dialect, include_rare) and in `NotesSource`.
-- `SpellingIndex` (`phonetics/spelling_index.py`): sorted `(letters, unit_id)` list; `bisect` on the
-  anchor's first `min_prefix_letters` letters, then `spelling_score`.
-- Multi-word units (spans, phrases): sound uses the unit's pronunciation from its first syllable;
-  spelling uses `spelling_letters` of the whole unit text.
-- `/api/nlp/rhyme-suggest` with `match="prefix"`: candidates share a front with every anchor
-  (weakest-anchor score, as rhyme does). Sources, tag filter, `order`, paging and `slot` / `fits_slot`
-  behave the same. `rhythm_fit` is ignored in prefix mode (`rhythm_applied` false).
-- `/api/nlp/rhyme-pattern/suggest` with `match="prefix"`: each slot column lists candidates sharing a
-  front with every slot member; `line_matches` is empty and `line_match_total` 0. Detect is unchanged.
-- `/api/word-bank/rhymes` with `match="prefix"`: bank words sharing a front with the anchor; the UI
-  calls this view "Shares a prefix with". Families are unchanged.
+### Query types (`backend/app/services/phonetics/prefix.py`)
+
+```python
+@dataclass(frozen=True, slots=True)
+class SoundPrefix:            # front scorer
+    min_score: float
+    k: int | None = None      # None: each anchor's min(4, syllables)
+@dataclass(frozen=True, slots=True)
+class SpellingPrefix:         # shared leading letters; min_score is not used
+    min_letters: int
+PrefixQuery = SoundPrefix | SpellingPrefix
+
+@dataclass(frozen=True, slots=True)
+class PrefixIndexes:          # a FrontIndex and a SpellingIndex over the same units
+    front: FrontIndex; spelling: SpellingIndex
+    @classmethod
+    def build(cls, units, dialect) -> PrefixIndexes
+
+@dataclass(frozen=True, slots=True)
+class PrefixMatch:            # scores[i] = score against anchor i; prefix_letters = fewest shared (spelling)
+    unit: Unit; scores: tuple[RhymeScore, ...]; prefix_letters: int | None
+    weakest: int              # property: index of the lowest score (first on ties)
+
+def common_front(indexes, anchors, query, exclude=frozenset(), limit=5000) -> list[PrefixMatch]  # every anchor
+def anchor_front(indexes, anchor, query, limit, exclude) -> dict[str, tuple[RhymeScore, int | None]]  # one anchor
+def prefix_rank_key(score, prefix_letters) -> tuple[int, float, int]  # shared letters, score, depth
+def front_k(anchor: Unit, query: SoundPrefix) -> int
+```
+
+`common_front` (pattern slots) queries each anchor (5000 hits each), keeps the units every anchor
+returned (like `slot_candidates`), and drops the anchors themselves, `exclude` ids and units whose text equals an
+anchor's text ignoring case. A spelling hit is a `RhymeScore(score=spelling_score, match_depth=0,
+alignment=())`.
+
+`backend/app/services/match_options.py` turns a request's `MatchOptions` into a query:
+`prefix_query(req, *, min_score, k) -> PrefixQuery | None` (None for rhyme) and
+`applied_prefix_mode(req)` (the echo: the request's mode in prefix mode, `"sound"` otherwise).
+
+### FrontIndex (`backend/app/services/phonetics/front_index.py`)
+
+```python
+class FrontIndex:
+    def __init__(self, dialect: DialectMap, weights: FrontWeights = DEFAULT_FRONT_WEIGHTS)
+    def insert(self, unit: Unit) -> None        # RhymeIndexError: other dialect / no syllables
+    def remove(self, unit_id: str) -> None
+    def query(self, pron, k, min_score, limit, exclude=frozenset(), weights=None) -> list[IndexHit]
+    def get(self, unit_id) -> Unit | None; __len__; __contains__
+```
+
+Buckets: first effective syllable nucleus -> first onset -> unit ids. A query applies the index dialect
+to `pron`, walks `vowel_neighbours(first nucleus)` (kept only when `nucleus_similarity >= 0.8`) and,
+inside each, the onsets with `onset_similarity == 1.0` (the gate). Each member is scored with
+`front_score(anchor, member, k)`; members sharing their first `k` syllables share the score, so each
+distinct front is scored once per query. Hits need `score > 0` and `>= min_score`; sorted by score
+desc, match_depth desc, unit id. `RhymeQueryError` for `k` outside 1..4, `limit < 1`, `min_score`
+outside [0, 1]. Tests check it equals brute-force `front_score` over a word list (k 1..4, several
+`min_score`) and over the whole dictionary.
+
+### SpellingIndex (`backend/app/services/phonetics/spelling_index.py`)
+
+```python
+@dataclass(frozen=True, slots=True)
+class SpellingHit:
+    unit_id: str; shared: int; score: float
+class SpellingIndex:
+    def __init__(self, units: Iterable[Unit])   # sorted (spelling_letters(text), id); read-only after
+    def query(self, text, min_prefix_letters, limit, exclude=frozenset()) -> list[SpellingHit]
+```
+
+`bisect_left` on the anchor's first `min_prefix_letters` letters, scan while entries start with them,
+keep `spelling_match(anchor, letters, min)` (so identical letter strings, "can't" / "cant", never
+match), score `shared / min(len)`. Sorted by shared desc, score desc, id (see
+[Spelling order and meaning order](#spelling-order-and-meaning-order)). An anchor with fewer letters
+than the minimum has no hits. Units are spelled from their whole text (a multi-word unit's letters run
+across its words).
+
+### Where the indexes live
+
+- **Dictionary**: `sources/dictionary.py` keeps one `DictionaryIndexes(rhyme, prefix)` per
+  `(dialect digest, include_rare)` in the existing 4-entry LRU (`build_dictionary_indexes` builds the
+  rhyme index, then `PrefixIndexes.build(rhyme.units())`, logged as
+  `phonetics.dictionary.prefix_built units=... elapsed_ms=...`). `DictionarySource.index()` still returns
+  the rhyme index; `indexes()` and `prefix_indexes()` are new. Every caller reaches it from a worker
+  thread (`asyncio.to_thread`), never the event loop.
+- **Notes**: `NotesSource` builds its `RhymeIndex` and its `PrefixIndexes` lazily on first use, so a
+  rhyme request never builds prefix indexes and a prefix request never builds a rhyme index.
+- **Pattern note spans**: `rank_prefix_slots` builds `PrefixIndexes` over the `NoteSpans` units (the
+  same detection spans as rhyme mode) once per request, in the worker thread.
+
+`CandidateSource` gains `suggest_prefix(anchors, query, limit, exclude)`;
+`sources.base.suggest_prefix_from_indexes` mirrors `suggest_from_index`: it queries each anchor
+(`anchor_front`) and keeps, per unit, the **best** anchor by `prefix_rank_key` (shared letters, score,
+match depth; the first anchor on ties) as the candidate's score, `prefix_letters` and `best_anchor_id`.
+Anchors, `exclude` ids and texts equal to an anchor's are dropped; ranked by shared letters, score,
+match depth, id.
+
+### `/api/nlp/rhyme-suggest` with `match="prefix"`
+
+`rhyme_suggest_service.suggest`:
+
+1. `query = prefix_query(req, min_score=req.min_score, k=req.k)`.
+2. Anchors resolve as in rhyme mode. Rhythm fit is never planned (`rhythm_applied` false,
+   `rhythm_unavailable_reason` null) even when `rhythm_fit` is true.
+3. Notes: the tag-filtered records become **one-word units** (`note_word_units`:
+   `note:<snippet>:<line>:<i>-<i+1>`, `word_end` set, grid slice of that word), skipping the anchor
+   lines. A front belongs to a word, not to a line suffix.
+4. Each source runs `suggest_prefix` in the worker thread: as in rhyme mode, a candidate shares a
+   front with **at least one** anchor and is scored by the best one (`best_anchor_id`).
+5. The rest is the rhyme pipeline: drop texts equal to an anchor's, one candidate per note line
+   (`dedupe_note_suffixes`), `rank` (`prefix_letters`, score, match depth, notes first, context tags,
+   id), `order` (rhyme or meaning bands), paging, `total`.
+6. Candidates carry `prefix_letters` (spelling); the response echoes `match` / `prefix_mode`.
+
+### `/api/nlp/rhyme-pattern/suggest` with `match="prefix"`
+
+`rhyme_pattern_service.suggest` sets `SuggestParams.prefix` and `SlotRequest.front_k` (the request
+slot's `k`, None when not given), turns line matches off (`line_matches` false, so notes are only loaded
+when `"notes"` is a source; `line_matches == []`, `line_match_total == 0`) and asks
+`default_dictionary_prefix(dialect, include_rare)` for the dictionary prefix indexes.
+`rank_slots` hands prefix requests to `rank_prefix_slots`: per slot, `common_front` over the slot members
+with `SoundPrefix(min_score, k=front_k)` (None: each member's own front length, `min(4, syllables)`) or
+the spelling query, as `SlotCandidate(unit, scores, prefix_letters)`. `rank_slot(..., front=True)`
+drops units whose text is or **starts with** a member's text (`repeats_member_front`), keeps one span
+per note line and ranks by shared letters (spelling), then as in rhyme mode. Members are still all
+required and the weakest member scores. Ordering, offsets, paging and `member_scores` are unchanged.
+Slots whose members share no front get an empty column.
+
+### `/api/word-bank/rhymes` with `match="prefix"`
+
+`word_bank/rhymes.rank_prefix(anchor_text, anchor_unit, words, query, limit, exclude_id, exclude_text)`
+scores every bank word (a bank is small; no index): sound = `front_score(anchor, word, k)` with
+`k = req.k` (needs both pronunciations; `min_score` applies, score > 0), spelling = `spelling_match` /
+`spelling_score` (letters only, so an anchor or word without a pronunciation can still match). Same
+exclusions as rhyme mode (the anchor word id, or an equal typed text). Sorted by shared letters, score,
+match depth, lower(text), id; `order="meaning"` and `limit` as in rhyme mode. Matches carry
+`prefix_letters`; the response echoes `match` / `prefix_mode`.
+
+### Spelling order and meaning order
+
+Spelling results rank by **shared letters first** (most first), then `spelling_score`, then the usual
+tiebreaks (rhyme-suggest: match depth, notes first, context tags, id; pattern: mean member score,
+match depth, notes first, id; word bank: lower(text), id). `score` and `band` still come from
+`spelling_score` (shared / shorter word), so in rhyme order a row's band can be better than the band of
+the row above it: for "confidently", confident (9 letters, 1.0, perfect) and confidential (9, 0.75,
+near) come before confidence (8, 0.8, near), and "con" (3 letters, 1.0, perfect) comes last. Sound
+prefix candidates have no shared letters (0), so they keep score-first order.
+
+`order="meaning"` is unchanged and reads the bands: the first `MEANING_POOL` (1500) rows of the
+shared-letters order are grouped by band of `spelling_score` (perfect first), then by similarity. So in
+meaning order a short word that is all prefix ("con", "cone" for "confidence") sits in the perfect band
+above long shared prefixes in the strong / near bands; within a band, meaning decides. This is
+intended: meaning order is "band, then meaning" for every mode, and the pool still favours the longest
+shared prefixes. Tests check that spelling meaning rows are band-sorted.
+
+### Measured (warm dictionary index, 27k common words, laptop, 2026-12-12)
+
+`tests/phonetics/test_prefix_dictionary.py` logs `prefix.timing` and checks a 200 ms budget:
+
+| query | hits | best of 3 |
+|---|---|---|
+| sound "confidence" k=2 / k=3 | 537 / 421 | 4.1 / 5.8 ms |
+| sound "cat" k=1, "station" k=2 | 349 / 51 | 1.1 / 0.5 ms |
+| sound "other" k=2 (empty onset, big bucket) | 1194 | 10.5 ms |
+| sound "letter" k=4 | 334 | 3.3 ms |
+| spelling "confidence" 2 / 3 letters | 1134 / 447 | 3.1 / 1.2 ms |
+| spelling "re" 2 letters | 928 | 2.0 ms |
+
+Samples for "confidence" (dictionary, limit 15): sound k=2 -> conference, conferences, confident,
+confidential, confidentiality, confidently, confirmation, confiscated (1.0), convent, conversation, ...
+(0.959); spelling 3 letters (shared letters) -> confident, confidential, confidentiality, confidently
+(8), confirm, confined, confines, confirms, configure, confirmed, configuration, configurations,
+configured, confinement, confirmation (5).
 
 ## Rhyme map
 
@@ -359,11 +520,32 @@ Spec branch:
 | `android/core/model/.../RhymeMap.kt` | `MapLimits`, `RhymeMapRequest`, `MapSyllableRef`, `MapMember`, `MapBand` (no loose; `rhymeBand`), `MapGroup`, `RhymeMapResponse`, `RhymeMapErrorCode` |
 | `android/core/model/src/test/.../RhymeMapDtoTest.kt` | DTO encoding / decoding / round-trip tests |
 
-Phase 2 (planned): `backend/app/services/phonetics/{front_index.py, spelling_index.py, map/}`,
-`backend/app/services/rhyme_map_service.py`, endpoint in `backend/app/api/nlp.py`,
-`backend/app/services/rhyme_pattern/sets.py`, prefix handling in `rhyme_suggest_service.py`,
-`rhyme_pattern/suggest.py`, `rhyme_pattern_service.py`, `word_bank/rhymes`; web API client, map store,
-overlay, sidebar switch, sets list; Android repository, map view-model, overlay, sheet switch, sets list.
+Prefix backend (`feat/prefix-match-backend`):
+
+| File | Role / key exports |
+|---|---|
+| `backend/app/services/phonetics/front_index.py` | `FrontIndex` (first-syllable buckets, `query` -> `IndexHit`) |
+| `backend/app/services/phonetics/spelling_index.py` | `SpellingIndex`, `SpellingHit` |
+| `backend/app/services/phonetics/prefix.py` | `SoundPrefix`, `SpellingPrefix`, `PrefixQuery`, `PrefixIndexes`, `PrefixMatch`, `common_front`, `front_k`, `base_pronunciation` |
+| `backend/app/services/match_options.py` | `prefix_query`, `applied_prefix_mode` (request options -> query / echo) |
+| `backend/app/services/phonetics/index.py` | `RhymeIndex.units()` (feeds the prefix build) |
+| `backend/app/services/phonetics/sources/base.py` | `Candidate.prefix_letters`, `CandidateSource.suggest_prefix`, `suggest_prefix_from_indexes` |
+| `backend/app/services/phonetics/sources/dictionary.py` | `DictionaryIndexes`, `build_dictionary_indexes`, `DictionarySource.indexes()` / `prefix_indexes()` / `suggest_prefix` |
+| `backend/app/services/phonetics/sources/notes.py` | lazy `index` / `prefix_indexes`, `suggest_prefix` |
+| `backend/app/services/rhyme_suggest_service.py` | prefix branch in `suggest`, `note_word_units`, `prefix_letters` on candidates, `rank` tiebreak |
+| `backend/app/services/rhyme_pattern/suggest.py` | `SlotRequest.front_k`, `SuggestParams.prefix`, `rank_prefix_slots`, `repeats_member_front`, `rank_slot(front=)` |
+| `backend/app/services/phonetics/pattern/candidates.py` | `SlotCandidate.prefix_letters` |
+| `backend/app/services/rhyme_pattern/models.py` | `prefix_letters` into `PatternCandidateModel` |
+| `backend/app/services/rhyme_pattern_service.py` | `default_dictionary_prefix`, prefix query, line matches off in prefix mode, echoes |
+| `backend/app/services/word_bank/rhymes.py`, `backend/app/api/word_bank.py` | `rank_prefix`, `RhymeMatch.prefix_letters`; `/rhymes` prefix branch and echoes |
+| `backend/tests/phonetics/test_front_index.py`, `test_spelling_index.py`, `test_prefix_query.py`, `test_prefix_dictionary.py` | brute-force index checks, multi-anchor semantics, dictionary cache / brute force / timing |
+| `backend/tests/prefix/` | route tests for the three endpoints in both prefix modes (shared fake client in `conftest.py`) |
+| `backend/tests/word_bank/test_prefix_rhymes.py` | `rank_prefix` unit tests |
+
+Still planned: `backend/app/services/phonetics/map/`, `backend/app/services/rhyme_map_service.py`,
+endpoint in `backend/app/api/nlp.py`, `backend/app/services/rhyme_pattern/sets.py`; web API client, map
+store, overlay, sidebar switch, sets list; Android repository, map view-model, overlay, sheet switch,
+sets list.
 
 ## Invariants
 
@@ -374,7 +556,16 @@ overlay, sidebar switch, sets list; Android repository, map view-model, overlay,
 - `prefix_mode` never changes rhyme results; `min_prefix_letters` never changes sound results.
 - In prefix mode, `line_matches` is empty and `line_match_total` 0; `rhythm_fit` is not applied.
 - The anchor itself and candidates whose text equals the anchor's (case-insensitive) are never
-  suggested in prefix mode.
+  suggested in prefix mode; spelling never returns identical letter strings.
+- `FrontIndex.query` equals brute-force `front_score` filtered by `score > 0` and `>= min_score`;
+  `SpellingIndex.query` equals brute-force `spelling_match` (tests over word lists and the dictionary).
+- The dictionary prefix indexes share the rhyme index's cache key and entry, and are built off the
+  event loop; a rhyme request never builds prefix indexes (notes) and vice versa.
+- Rhyme-suggest prefix candidates share a front with at least one anchor, scored by (and pointing at)
+  the best one; pattern prefix candidates share a front with every slot member, scored by the weakest,
+  and their spelling `prefix_letters` is the fewest letters shared with any member.
+- Spelling results are ordered by shared letters first in rhyme order; `score` / `band` are always
+  `spelling_score` / `band_of(spelling_score)`.
 - Map: every grid cell belongs to at most one group; every group has >= 2 members and a band of
   perfect / strong / near; `colour` = response position < 24; members in reading order; two members
   never end in the same word (rhyme) or start with the same word (sound prefix).
@@ -414,3 +605,23 @@ Spec (first): `feat/rhyme-map-spec`. Phase 2, all from the spec branch, in paral
 
 Expected overlaps: 2 and 3 both touch `services/rhyme_pattern/suggest.py` and
 `rhyme_pattern_service.py`; 4 and 5 the pattern store / panel; 6 and 7 the pattern view-model.
+
+## Decisions made on the prefix backend branch
+
+- **Any anchor, best score** in rhyme-suggest prefix mode, mirroring rhyme mode ("at least one anchor,
+  best score", `best_anchor_id` = that anchor). Coordinator decision after review; the contract's first
+  text said "every anchor, weakest" and was corrected. Pattern slots keep every member and the weakest.
+- **Notes are single words in rhyme-suggest prefix mode** (`note_word_units`), not line suffixes: a
+  suffix candidate would show the rest of the line. One word per note line is kept, as rhyme mode keeps
+  one suffix per line. Pattern prefix columns use the same detection spans as rhyme columns (1..2
+  words), dropping spans that start with a member's text.
+- **Spelling ignores `min_score`** everywhere (min_prefix_letters is its threshold), as the map does.
+- **Spelling ranks by shared letters first** (coordinator decision after review): ranking by
+  `spelling_score` put "con" / "cone" / "cong" above "confident" for "confidence", backwards for lyric
+  ideas. Score and band values are unchanged; meaning order still bands by them (see
+  [Spelling order and meaning order](#spelling-order-and-meaning-order)).
+- **Request `weights` do not apply to prefix mode**: they are rhyme weights (vowel, coda, onset with a
+  low onset weight); the front scorer always uses `DEFAULT_FRONT_WEIGHTS`. The dialect map applies.
+- **Pattern front depth** without a slot `k`: each member's own `min(4, syllables)`.
+- **Word bank** scores the bank directly (no index) and lets spelling work for words without a
+  pronunciation.

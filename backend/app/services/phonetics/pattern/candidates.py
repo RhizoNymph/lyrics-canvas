@@ -1,4 +1,5 @@
-"""Slot candidates: units of a RhymeIndex that rhyme with every member of a slot."""
+"""Slot candidates: units of a RhymeIndex that rhyme with every member of a slot (prefix columns
+come from ``phonetics.prefix.common_front`` in the same shape)."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ class SlotCandidate:
 
     unit: Unit
     scores: tuple[RhymeScore, ...]
+    prefix_letters: int | None = None  # spelling-prefix columns only
 
     @property
     def weakest(self) -> int:

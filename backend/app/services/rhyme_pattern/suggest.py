@@ -1,5 +1,8 @@
 """Per-slot candidates and whole-line matches for POST /api/nlp/rhyme-pattern/suggest.
 
+In prefix mode (``SuggestParams.prefix``) each column lists units sharing a front with every slot
+member (``phonetics.prefix.common_front``) and there are no line matches.
+
 Pure given its inputs (records, indexes): ``app/services/rhyme_pattern_service.py`` loads the
 data and runs ``compute`` in a worker thread.
 """
@@ -16,6 +19,7 @@ from app.services.phonetics.pattern.candidates import SlotCandidate, slot_candid
 from app.services.phonetics.pattern.line_match import HitOption, best_hits
 from app.services.phonetics.pattern.spans import MAX_SPAN_WORDS, line_spans
 from app.services.phonetics.pattern.types import PatternSlot
+from app.services.phonetics.prefix import PrefixIndexes, PrefixQuery, SoundPrefix, common_front
 from app.services.phonetics.score import ScoreWeights
 from app.services.phonetics.sources.base import SourceName
 from app.services.phonetics_service import note_unit, split_lines
@@ -60,6 +64,7 @@ def build_note_spans(
 class SlotRequest:
     id: str
     slot: PatternSlot
+    front_k: int | None = None  # prefix mode: the request's slot k; None = each member's front length
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +81,12 @@ def repeats_member(text: str, member_words: Sequence[tuple[str, ...]]) -> bool:
     """The text is a member's text, or ends with it ("so steady" for the member "steady")."""
     words = _words(text)
     return any(words[len(words) - len(m) :] == m for m in member_words if 0 < len(m) <= len(words))
+
+
+def repeats_member_front(text: str, member_words: Sequence[tuple[str, ...]]) -> bool:
+    """Prefix mode: the text is a member's text, or starts with it ("steady now" for "steady")."""
+    words = _words(text)
+    return any(words[: len(m)] == m for m in member_words if 0 < len(m) <= len(words))
 
 
 def _source_rank(source: SourceName) -> int:
@@ -106,15 +117,27 @@ def rank_slot(
     slot: PatternSlot,
     dictionary: Sequence[SlotCandidate],
     notes: Sequence[SlotCandidate],
+    front: bool = False,
 ) -> list[Ranked]:
-    """Drop units whose text is or ends with a member's text, keep one span per note line, then
-    rank: score, mean member score, match depth, notes before dictionary, id."""
+    """Drop units whose text is or ends with (prefix mode: starts with) a member's text, keep one
+    span per note line, then rank: shared prefix letters (spelling prefix only), score, mean member
+    score, match depth, notes before dictionary, id."""
     member_words = [_words(m.unit.text) for m in slot.members]
+    repeats = repeats_member_front if front else repeats_member
     fit = Slot(syllable_count=slot.syllable_count, stress=slot.stress)
-    kept_notes = _dedupe_note_lines([c for c in notes if not repeats_member(c.unit.text, member_words)], fit)
+    kept_notes = _dedupe_note_lines([c for c in notes if not repeats(c.unit.text, member_words)], fit)
     ranked = [Ranked(c, "notes") for c in kept_notes]
-    ranked += [Ranked(c, "dictionary") for c in dictionary if not repeats_member(c.unit.text, member_words)]
-    ranked.sort(key=lambda r: (-r.found.score, -r.found.mean, -r.found.match_depth, _source_rank(r.source), r.found.unit.id))
+    ranked += [Ranked(c, "dictionary") for c in dictionary if not repeats(c.unit.text, member_words)]
+    ranked.sort(
+        key=lambda r: (
+            -(r.found.prefix_letters or 0),
+            -r.found.score,
+            -r.found.mean,
+            -r.found.match_depth,
+            _source_rank(r.source),
+            r.found.unit.id,
+        )
+    )
     return ranked
 
 
@@ -143,6 +166,7 @@ class SuggestParams:
     line_matches: bool
     line_match_limit: int
     line_match_offset: int
+    prefix: PrefixQuery | None = None  # None = rhyme columns
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,12 +177,53 @@ class RankedSlots:
     note_hits: list[list[SlotCandidate]]
 
 
+def _prefix_found(indexes: PrefixIndexes | None, request: SlotRequest, query: PrefixQuery, exclude: frozenset[str]) -> list[SlotCandidate]:
+    if indexes is None:
+        return []
+    if isinstance(query, SoundPrefix):
+        query = SoundPrefix(min_score=query.min_score, k=request.front_k)
+    members = [m.unit for m in request.slot.members]
+    return [
+        SlotCandidate(unit=m.unit, scores=m.scores, prefix_letters=m.prefix_letters)
+        for m in common_front(indexes, members, query, exclude)
+    ]
+
+
+def rank_prefix_slots(
+    slots: Sequence[SlotRequest],
+    params: SuggestParams,
+    query: PrefixQuery,
+    notes: NoteSpans | None,
+    dictionary: PrefixIndexes | None,
+) -> RankedSlots:
+    """Prefix columns: units sharing a front with every member; no note hits (no line matches)."""
+    note_index = (
+        PrefixIndexes.build(notes.index.units(), notes.index.dialect)
+        if notes is not None and "notes" in params.sources
+        else None
+    )
+    dictionary = dictionary if "dictionary" in params.sources else None
+    ranked = [
+        rank_slot(
+            request.slot,
+            _prefix_found(dictionary, request, query, params.exclude),
+            _prefix_found(note_index, request, query, params.exclude),
+            front=True,
+        )
+        for request in slots
+    ]
+    return RankedSlots(ranked=ranked, note_hits=[[] for _ in slots])
+
+
 def rank_slots(
     slots: Sequence[SlotRequest],
     params: SuggestParams,
     notes: NoteSpans | None,
     dictionary: RhymeIndex | None,
+    dictionary_prefix: PrefixIndexes | None = None,
 ) -> RankedSlots:
+    if params.prefix is not None:
+        return rank_prefix_slots(slots, params, params.prefix, notes, dictionary_prefix)
     ranked: list[list[Ranked]] = []
     note_hits: list[list[SlotCandidate]] = []
     for request in slots:

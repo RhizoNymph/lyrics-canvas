@@ -9741,7 +9741,7 @@
     },
     "/api/word-bank/rhymes": {
       "post": {
-        "description": "Bank words (matching ``tag_filter``) ranked against one word of the bank or a typed text;\n``order=\"meaning\"`` sorts by score band, then meaning similarity to the anchor text.",
+        "description": "Bank words (matching ``tag_filter``) ranked against one word of the bank or a typed text;\n``order=\"meaning\"`` sorts by score band, then meaning similarity to the anchor text.\n``match=\"prefix\"`` lists bank words sharing a front with the anchor instead (\"Shares a prefix\nwith\"): by sound (front scorer) or by spelling (shared leading letters, ``prefix_letters``).",
         "operationId": "rhymes_api_word_bank_rhymes_post",
         "requestBody": {
           "content": {

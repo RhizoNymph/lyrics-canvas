@@ -54,7 +54,10 @@ from app.services.word_bank.errors import TooManyWordsError, WordNotFoundError
 from app.services.word_bank.families import FamiliesResult, rhyme_families
 from app.services.word_bank.phonetic import PairScorer, PhoneticWord, phonetic_words
 from app.services.word_bank.related import RelatedWords
-from app.services.word_bank.rhymes import RhymeMatch, rank_rhymes
+from app.services.word_bank.rhymes import RhymeMatch, rank_prefix, rank_rhymes
+from app.services.match_options import applied_prefix_mode, prefix_query
+from app.services.phonetics.prefix import SpellingPrefix
+from app.services.phonetics.types import Unit
 from app.services.meaning.order import apply_order
 from app.services.meaning.service import MeaningService, TextPart
 from app.services.rhyme_order import band_of
@@ -228,20 +231,34 @@ def _matches(
     anchor_text: str, anchor_id: str | None, candidates: list[tuple[str, str]], req: BankRhymesRequest
 ) -> tuple[BankRhymeAnchor, list[RhymeMatch]]:
     """CPU work for /rhymes (runs in a worker thread). Meaning order re-sorts every match, so it
-    ranks them all and ``limit`` is applied after ordering."""
+    ranks them all and ``limit`` is applied after ordering. Spelling prefix needs no pronunciation."""
+    query = prefix_query(req, min_score=req.min_score, k=req.k)
     try:
-        unit = unit_from_text(anchor_text, DEFAULT_DIALECT_MAP)
+        unit: Unit | None = unit_from_text(anchor_text, DEFAULT_DIALECT_MAP)
     except PronunciationError:
-        return BankRhymeAnchor(text=anchor_text, rhyme_key=[], syllable_count=0), []
-    anchor = BankRhymeAnchor(text=anchor_text, rhyme_key=list(unit.rhyme_key), syllable_count=unit.syllable_count)
+        unit = None
+    if unit is None:
+        anchor = BankRhymeAnchor(text=anchor_text, rhyme_key=[], syllable_count=0)
+        if not isinstance(query, SpellingPrefix):
+            return anchor, []
+    else:
+        anchor = BankRhymeAnchor(text=anchor_text, rhyme_key=list(unit.rhyme_key), syllable_count=unit.syllable_count)
+    limit = req.limit if req.order == "rhyme" else max(1, len(candidates))
+    exclude_text = anchor_text if anchor_id is None else None
+    if query is not None:
+        found = rank_prefix(
+            anchor_text, unit, phonetic_words(candidates), query, limit=limit, exclude_id=anchor_id, exclude_text=exclude_text
+        )
+        return anchor, found
+    assert unit is not None  # rhyme mode returned above without a pronunciation
     found = rank_rhymes(
         unit,
         phonetic_words(candidates),
         PairScorer(req.k),
         min_score=req.min_score,
-        limit=req.limit if req.order == "rhyme" else max(1, len(candidates)),
+        limit=limit,
         exclude_id=anchor_id,
-        exclude_text=anchor_text if anchor_id is None else None,
+        exclude_text=exclude_text,
     )
     return anchor, found
 
@@ -254,7 +271,9 @@ async def rhymes(
     meaning: MeaningService = Depends(get_meaning_service),
 ):
     """Bank words (matching ``tag_filter``) ranked against one word of the bank or a typed text;
-    ``order="meaning"`` sorts by score band, then meaning similarity to the anchor text."""
+    ``order="meaning"`` sorts by score band, then meaning similarity to the anchor text.
+    ``match="prefix"`` lists bank words sharing a front with the anchor instead ("Shares a prefix
+    with"): by sound (front scorer) or by spelling (shared leading letters, ``prefix_letters``)."""
     started = time.perf_counter()
     tag_filter = _tag_filter(req.tag_filter)
     owner = owner_id(user)
@@ -276,8 +295,10 @@ async def rhymes(
     )
     page = ordered.items[: req.limit]
     logger.info(
-        "word_bank.rhymes user_id=%s candidates=%d matches=%d k=%d order=%s order_applied=%s elapsed_ms=%.1f",
-        owner, len(words), len(found), req.k, req.order, ordered.applied, (time.perf_counter() - started) * 1000,
+        "word_bank.rhymes user_id=%s candidates=%d matches=%d k=%d match=%s prefix_mode=%s order=%s order_applied=%s "
+        "elapsed_ms=%.1f",
+        owner, len(words), len(found), req.k, req.match, applied_prefix_mode(req), req.order, ordered.applied,
+        (time.perf_counter() - started) * 1000,
     )
     return BankRhymesResponse(
         anchor=anchor,
@@ -288,10 +309,13 @@ async def rhymes(
                 match_depth=o.item.match_depth,
                 band=band_of(o.item.score),
                 similarity=o.similarity,
+                prefix_letters=o.item.prefix_letters,
             )
             for o in page
         ],
         order_applied=ordered.applied,
+        match=req.match,
+        prefix_mode=applied_prefix_mode(req),
     )
 
 
