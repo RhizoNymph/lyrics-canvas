@@ -283,6 +283,7 @@ the user's approval before applying. See [agent_skill.md](./features/agent_skill
 | [Alerting](./features/alerting.md) | Optional PrometheusRule in the chart: pod readiness, restart loops, unavailable workloads, backup freshness |
 | [STT Service](./features/stt_service.md) | `stt/`: cluster-internal faster-whisper service (`POST /v1/transcribe` with word timestamps), its CUDA image and `stt.*` chart component on node1's GPU |
 | [Homelab Deploy](./features/homelab_deploy.md) | `deploy/homelab/deploy.sh`: build SHA-tagged images on node0, push to the microk8s registry, helm upgrade + test |
+| [Local Deploy](./features/local_deploy.md) | `deploy/local`: production images on one machine with Docker Compose, plus restore of a cluster backup; fallback while the homelab is down |
 | [Homelab TLS](./features/homelab_tls.md) | HTTPS for the web app on the home cluster (microphone needs a secure context): local CA + server cert script (`deploy/homelab/tls`), host-less Ingress on the microk8s addon, ingress default certificate for IP URLs, 26 MB upload limits, CA install on Linux/Android |
 | [Cluster Alerts Endpoint](./features/cluster_alerts_endpoint.md) | `GET /_status/alerts` on the frontend nginx: this namespace's firing Alertmanager alerts, served without the backend |
 | [Rhyme Rhythm Fit](./features/rhyme_rhythm_fit.md) | Rhyme-suggest `rhythm_fit`: slot rhythm from the anchor snippet's score (metric weight + accent per slot syllable), syllable-count filter, rhythm-fit score, band -> fit -> similarity / rhyme order, `rhythm_applied` / `rhythm_unavailable_reason` |
@@ -758,6 +759,13 @@ Features Index:
       - deploy/homelab/tests/test_deploy_script.py
     depends_on: [helm_deployment]
     doc: docs/features/homelab_deploy.md
+  local_deploy:
+    description: Whole app on one machine from the production images (Compose project lyrics-local, web app on 127.0.0.1:8090, STT on CPU), as a fallback while the homelab is down; restore.sh loads a cluster pg_dump through a scratch database that is swapped in only on success.
+    entry_points:
+      - deploy/local/docker-compose.yaml
+      - deploy/local/restore.sh
+    depends_on: [postgres_backup, stt_service]
+    doc: docs/features/local_deploy.md
   homelab_tls:
     description: HTTPS for the web app on the home microk8s cluster so browsers allow microphone access. deploy/homelab/tls/issue-cert.sh creates a local CA once in ~/.config/lyrics-canvas/tls (dir 700, ca.key 600, never overwritten without --force, which keeps backups), issues/renews an EC P-256 server cert (SANs IP:10.1.1.69, IP:10.1.1.68, IP:100.64.0.4, DNS:lyrics.s8.gay; 397 days; serverAuth; reissued when missing, expiring within 30 days, SANs changed, key mismatch or not signed by the CA) and server-side-applies the lyrics-canvas/lyrics-canvas-tls kubernetes.io/tls Secret over ssh node0 stdin; --dry-run, --renew, --no-apply, key=value logs, typed exit codes. homelab.yaml enables the chart Ingress on class public with a host-less rule (Host = IP), that Secret, proxy-body-size 26m, 180 s timeouts and force-ssl-redirect; IP URLs carry no SNI, so the ingress-nginx default certificate (microk8s enable ingress:default-ssl-certificate=lyrics-canvas/lyrics-canvas-tls, a documented one-time user command) is what serves it. Frontend nginx /api/ gets client_max_body_size 26m. NodePort 32443 (plain HTTP, Android) unchanged; no STT routing. Docs cover CA install on Linux Chrome/Firefox and Android, and a future Android HTTPS move.
     entry_points:
