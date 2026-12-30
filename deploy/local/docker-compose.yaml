@@ -1,0 +1,84 @@
+# Production-like stack on one machine (built images, no source mounts), for
+# running the app off the cluster, e.g. while the homelab is down.
+#
+#   cp deploy/local/.env.example deploy/local/.env   # then set SECRET_KEY
+#   docker compose -f deploy/local/docker-compose.yaml up -d --build
+#
+# The web app is at http://localhost:8090 (nginx serves the SPA and proxies
+# /api to the backend). Speech-to-text runs on CPU; the Whisper weights
+# (~1.6 GB) download into the stt-models volume on first use.
+# Restore a cluster backup with deploy/local/restore.sh <file.dump>.
+name: lyrics-local
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: lyrics
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lyrics_local}
+      POSTGRES_DB: lyrics_canvas
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lyrics -d lyrics_canvas"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Brings the schema up to this checkout's version (a no-op when it already is)
+  # before the backend starts, like the chart's init container.
+  migrate:
+    build: ../../backend
+    image: lyrics-local-backend
+    command: uv run alembic upgrade head
+    environment: &backendEnv
+      DATABASE_URL: postgresql+asyncpg://lyrics:${POSTGRES_PASSWORD:-lyrics_local}@postgres:5432/lyrics_canvas
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in deploy/local/.env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    build: ../../backend
+    image: lyrics-local-backend
+    environment:
+      <<: *backendEnv
+      CORS_ORIGINS: '["http://localhost:${WEB_PORT:-8090}"]'
+      HF_HOME: /cache/huggingface
+      RELATED_WORDS_CACHE_DIR: /cache/related-words
+      STT_URL: http://stt:8000
+    volumes:
+      - backend-cache:/cache
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  stt:
+    build: ../../stt
+    environment:
+      STT_DEVICE: cpu
+      STT_MODEL: large-v3-turbo
+    volumes:
+      - stt-models:/models
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ../../frontend
+      dockerfile: Dockerfile.prod
+    environment:
+      BACKEND_URL: http://backend:8000
+    ports:
+      # Loopback only: Docker publishes past the host firewall, and a laptop
+      # joins networks where the app should not be reachable.
+      - "127.0.0.1:${WEB_PORT:-8090}:8080"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  backend-cache:
+  stt-models:

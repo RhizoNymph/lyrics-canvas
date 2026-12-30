@@ -109,6 +109,9 @@ Details, every value and the test suite are in
 [deploy/helm/lyrics-canvas/README.md](deploy/helm/lyrics-canvas/README.md) and
 [docs/features/helm_deployment.md](docs/features/helm_deployment.md).
 
+To run the production images on one machine from a database backup, for example while the cluster
+is down, see [docs/features/local_deploy.md](docs/features/local_deploy.md).
+
 ## Documentation
 
 - [docs/OVERVIEW.md](docs/OVERVIEW.md): architecture, data model, API surface and the features index
